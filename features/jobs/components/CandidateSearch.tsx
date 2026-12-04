@@ -42,6 +42,7 @@ import { LoadingIndicator } from "@/components/ui/loading-indicator";
 import { CandidateProfileModal } from "@/features/contacts/components/CandidateProfileModal";
 import { useSession } from "@/lib/auth/auth-client";
 import { useDebounce } from "@/hooks/use-debounce";
+import { SavedSearchMenu } from "@/features/recruiter/saved-searches/SavedSearchMenu";
 import { CandidateSearchError, getVisibleCandidates } from "@/features/recruiter/candidates-use-cases";
 import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
 import { getAllCompanies } from "@/features/candidate/candidate-use-cases";
@@ -495,6 +496,15 @@ export default function CandidateSearch() {
               </Accordion>
             </PopoverContent>
           </Popover>
+          <SavedSearchMenu
+            criteria={{ query: search, minYears: yearsFilter ?? 0, companyFilter: companyFilter ?? "" }}
+            onApply={(saved) => {
+              setSearch(saved.query);
+              setYearsFilter(saved.minYears || null);
+              setCompanyFilter(saved.companyFilter || null);
+              setPage(1);
+            }}
+          />
         </div>
       </motion.div>
 

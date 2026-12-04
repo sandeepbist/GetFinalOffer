@@ -1,4 +1,4 @@
-import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
 import { gfoUserTable } from "../auth/auth-schemas";
@@ -150,4 +150,33 @@ export const gfoOpeningShortlistTable = pgTable("gfo_opening_shortlist", {
 }, (table) => [
   primaryKey({ columns: [table.openingId, table.candidateId] }),
   index("gfo_opening_shortlist_candidate_idx").on(table.candidateId),
+]);
+
+export const gfoSavedSearchesTable = pgTable("gfo_saved_searches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  recruiterId: text("recruiter_id").notNull()
+    .references(() => gfoRecruitersTable.userId, { onDelete: "cascade" }),
+  organisationId: text("organisation_id").notNull()
+    .references(() => gfoPartnerOrganisationsTable.id, { onDelete: "cascade" }),
+  query: text("query").default("").notNull(),
+  minYears: integer("min_years").default(0).notNull(),
+  companyFilter: text("company_filter").default("").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  enabledAt: timestamp("enabled_at"),
+  dueAt: timestamp("due_at"),
+  retryAt: timestamp("retry_at"),
+}, (table) => [
+  uniqueIndex("gfo_saved_search_criteria_idx")
+    .on(table.recruiterId, table.organisationId, table.query, table.minYears, table.companyFilter),
+  index("gfo_saved_search_retry_idx").on(table.retryAt),
+]);
+
+export const gfoSavedSearchNoticesTable = pgTable("gfo_saved_search_notices", {
+  savedSearchId: uuid("saved_search_id").notNull()
+    .references(() => gfoSavedSearchesTable.id, { onDelete: "cascade" }),
+  candidateId: text("candidate_id").notNull()
+    .references(() => gfoCandidatesTable.userId, { onDelete: "cascade" }),
+}, (table) => [
+  primaryKey({ columns: [table.savedSearchId, table.candidateId] }),
+  index("gfo_saved_search_notice_candidate_idx").on(table.candidateId),
 ]);

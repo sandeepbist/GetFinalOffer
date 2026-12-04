@@ -38,7 +38,7 @@ export async function PUT(request: Request) {
   const result = await db.transaction(async (tx) => {
     const previous = await lockCandidate(tx, userId);
     if (!previous) return null;
-    const [preferences] = await tx.update(gfoCandidatesTable).set(parsed.data)
+    const [preferences] = await tx.update(gfoCandidatesTable).set({ ...parsed.data, updatedAt: new Date() })
       .where(eq(gfoCandidatesTable.userId, userId)).returning(fields);
     return { preferences, revealed: !previous.discoverable && preferences.discoverable };
   });

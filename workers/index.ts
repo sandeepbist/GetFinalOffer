@@ -12,6 +12,7 @@ import { graphAlertProcessor } from "./graph-alert-worker";
 import { rankGraphProposalsProcessor } from "./graph-proposal-ranker";
 import { runAnalyticsWorker, stopAnalyticsWorker } from "./analytics-worker";
 import { processCandidateDeletions } from "./candidate-deletion-worker";
+import { processSavedSearchDigests } from "./saved-search-digest-worker";
 import { processInviteEmails } from "./invite-email-worker";
 import { runRetentionProcessor } from "./retention-worker";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
@@ -24,6 +25,7 @@ const GRAPH_PROPOSAL_RANK_INTERVAL_MS = 60 * 60 * 1000;
 const RESUME_RECONCILIATION_INTERVAL_MS = 5 * 1000;
 const INVITE_EMAIL_INTERVAL_MS = 15 * 1000;
 const DELETION_INTERVAL_MS = 60 * 1000;
+const SEARCH_DIGEST_INTERVAL_MS = 60 * 1000;
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN_TIMEOUT_MS = 30 * 1000;
 
@@ -117,7 +119,10 @@ const runInviteEmails = () => processInviteEmails().catch(() => console.error("I
 
 const runCandidateDeletions = () => processCandidateDeletions().catch(() => console.error("Candidate cleanup check failed"));
 
+const runSearchDigests = () => processSavedSearchDigests().catch(() => console.error("Saved search digest check failed"));
+
 runCandidateDeletions();
+runSearchDigests();
 runInviteEmails();
 runResumeReconciliation();
 runBatchSync();
@@ -128,6 +133,7 @@ runGraphProposalRanking();
 runRetention();
 
 const timers: NodeJS.Timeout[] = [
+  setInterval(runSearchDigests, SEARCH_DIGEST_INTERVAL_MS),
   setInterval(runCandidateDeletions, DELETION_INTERVAL_MS),
   setInterval(runInviteEmails, INVITE_EMAIL_INTERVAL_MS),
   setInterval(runResumeReconciliation, RESUME_RECONCILIATION_INTERVAL_MS),

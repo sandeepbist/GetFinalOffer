@@ -6,6 +6,8 @@
 !/scripts/graph/**
 !/scripts/e2e/
 !/scripts/e2e/**
+!/scripts/auth/
+!/scripts/auth/**
 
 # dependencies
 /node_modules

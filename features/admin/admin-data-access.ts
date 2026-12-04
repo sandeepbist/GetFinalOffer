@@ -11,18 +11,14 @@ import {
   gfoGraphMetricsMinuteTable,
   gfoGraphRolloutSnapshotsTable,
 } from "@/db/schemas";
-import { isAdminEmail } from "@/lib/auth/admin";
+import { getReviewerAccess } from "@/lib/auth/reviewer";
 import type { AdminOverviewDTO, AdminAnalyticsDTO, AdminGraphHealthDTO } from "./admin-dto";
-import { getCurrentUser } from "@/lib/auth/current-user";
 
 export async function assertAdmin(): Promise<
   { ok: true; userId: string } | { ok: false }
 > {
-  const user = await getCurrentUser().catch(() => null);
-  if (!user || !isAdminEmail(user.email)) {
-    return { ok: false };
-  }
-  return { ok: true, userId: user.id };
+  const access = await getReviewerAccess().catch(() => null);
+  return access?.status === "allowed" ? { ok: true, userId: access.user.id } : { ok: false };
 }
 
 export async function getAdminOverview(): Promise<AdminOverviewDTO> {

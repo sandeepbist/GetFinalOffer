@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import CandidateDashboard from "@/features/candidate/dashboard/CandidateDashboard";
 import RecruiterDashboard from "@/features/recruiter/dashboard/RecruiterDashboard";
 import { getCurrentSession } from "@/lib/auth/current-user";
@@ -14,7 +15,14 @@ export default async function DashboardPage() {
   const user = session.user as TUserAuth;
 
   return user.role === "candidate" ? (
-    <CandidateDashboard user={user} />
+    <>
+      <div className="mx-auto max-w-7xl px-6 pt-4 text-right">
+        <Link className="text-sm text-primary underline" href="/recruiter/onboarding">
+          Join as a recruiter
+        </Link>
+      </div>
+      <CandidateDashboard user={user} />
+    </>
   ) : (
     <RecruiterDashboard user={user} />
   );

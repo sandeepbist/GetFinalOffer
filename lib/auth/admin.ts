@@ -1,11 +1,6 @@
 import "server-only";
 
-/**
- * Admin access is granted by an env allowlist of email addresses
- * (ADMIN_EMAILS, comma- or whitespace-separated). This avoids a new role
- * column and migration: admins are trusted operators, not user-editable
- * accounts.
- */
+/** Check the operator-managed email allowlist. getReviewerAccess enforces MFA. */
 export function isAdminEmail(email: string): boolean {
   const raw = process.env.ADMIN_EMAILS;
   if (!raw) return false;

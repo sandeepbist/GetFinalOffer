@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   DEFAULT_LOGIN_REDIRECT,
-  authRoutes,
   apiAuthPrefix,
   protectedRoutes,
 } from "@/routes";
@@ -16,7 +15,6 @@ export async function middleware(request: NextRequest) {
   const isLoggedIn = !!sessionToken;
 
   const isApiAuthRoute = nextUrl.pathname.startsWith(apiAuthPrefix);
-  const isAuthRoute = authRoutes.includes(nextUrl.pathname);
   const isProtectedRoute = protectedRoutes.some((route) =>
     nextUrl.pathname.startsWith(route)
   );
@@ -55,14 +53,6 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-
-  if (isAuthRoute) {
-    if (isLoggedIn) {
-      return NextResponse.redirect(new URL(DEFAULT_LOGIN_REDIRECT, nextUrl));
-    }
-    return NextResponse.next();
-  }
-
   if (!isLoggedIn && isProtectedRoute) {
     return NextResponse.redirect(new URL("/auth", nextUrl));
   }
@@ -73,7 +63,7 @@ export async function middleware(request: NextRequest) {
 
   const response = NextResponse.next();
 
-  if (isProtectedRoute || isAuthRoute) {
+  if (isProtectedRoute || nextUrl.pathname.startsWith("/auth")) {
     response.headers.set(
       "Cache-Control",
       "no-store, no-cache, must-revalidate, proxy-revalidate"

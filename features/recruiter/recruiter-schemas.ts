@@ -39,6 +39,15 @@ export const gfoRecruitersTable = pgTable("gfo_recruiters", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+export const gfoRecruiterInvitesTable = pgTable("gfo_recruiter_invites", {
+  tokenHash: text("token_hash").primaryKey(),
+  organisationId: text("organisation_id").notNull()
+    .references(() => gfoPartnerOrganisationsTable.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  redeemedAt: timestamp("redeemed_at"),
+});
+
 export const gfoRecruitersRelations = relations(
   gfoRecruitersTable,
   ({ one, many }) => ({

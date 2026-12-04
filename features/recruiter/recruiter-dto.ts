@@ -1,6 +1,5 @@
 export interface RecruiterCreateDTO {
-  userId: string;
-  organisationId: string;
+  inviteCode: string;
 }
 
 export interface RecruiterCreateResponseDTO {

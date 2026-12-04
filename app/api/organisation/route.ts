@@ -11,7 +11,7 @@ import { ApiErrors, successResponse } from "@/features/common/api/response";
 
 /**
  * Public directory of partner organisations. Only the display fields are
- * exposed; the signup domain is verified server-side in POST /api/recruiter,
+ * exposed; POST /api/recruiter validates work domains server-side,
  * so clients never need it here and it must not be enumerable.
  */
 export async function GET() {

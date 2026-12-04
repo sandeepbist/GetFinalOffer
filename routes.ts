@@ -1,9 +1,4 @@
 /**
- * Array of routes that are used for authentication
- */
-export const authRoutes = ["/auth"];
-
-/**
  * The prefix for API Auth routes
  * these are used with this prefix are used for API authentication purposes
  */
@@ -18,4 +13,4 @@ export const DEFAULT_LOGIN_REDIRECT = "/dashboard";
  * Protected routes that require authentication
  * The middleware will check these routes and redirect to login if not authenticated
  */
-export const protectedRoutes = ["/dashboard", "/recruiter", "/admin"];
+export const protectedRoutes = ["/dashboard", "/recruiter", "/admin", "/reviewer-mfa"];

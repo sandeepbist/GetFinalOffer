@@ -12,9 +12,6 @@ export const redis =
   globalForRedis.redis ||
   new IORedis(REDIS_URL, {
     maxRetriesPerRequest: null,
-    tls: {
-      rejectUnauthorized: false,
-    },
     retryStrategy(times) {
       return Math.min(times * 50, 2000);
     },

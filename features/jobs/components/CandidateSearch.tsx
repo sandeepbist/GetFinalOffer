@@ -374,7 +374,7 @@ export default function CandidateSearch() {
   const normalizedCurrentPage = Math.min(page, totalPages);
 
   return (
-    <motion.main
+    <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
@@ -399,8 +399,9 @@ export default function CandidateSearch() {
         className="rounded-2xl border border-border/70 bg-surface/85 p-4 shadow-[0_18px_50px_-40px_var(--shadow)] backdrop-blur-sm"
       >
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[300px] flex-1">
+          <div className="relative min-w-0 flex-1 basis-60">
             <Input
+              aria-label="Search candidates"
               placeholder="Search by role, skills, or specific experience..."
               value={search}
               onChange={(e) => {
@@ -410,7 +411,7 @@ export default function CandidateSearch() {
               className="h-10 w-full border-border/80 bg-background/80 pr-10 shadow-xs"
             />
             {loading && (
-              <div className="absolute right-3 top-1/2 -translate-y-1/2">
+              <div aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2">
                 <LoadingIndicator className="text-text-muted" />
               </div>
             )}
@@ -420,6 +421,7 @@ export default function CandidateSearch() {
             <PopoverTrigger asChild>
               <Button
                 variant="outline"
+                aria-label={activeFilterCount ? `Filters, ${activeFilterCount} active` : "Filters"}
                 className="relative flex h-10 items-center border-border/80 bg-background/70"
               >
                 <Filter className="mr-2 h-4 w-4 text-text-muted" />
@@ -434,7 +436,7 @@ export default function CandidateSearch() {
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-72 rounded-xl border-border/80 p-2">
+            <PopoverContent aria-label="Candidate filters" className="w-72 rounded-xl border-border/80 p-2">
               <Accordion type="multiple" className="space-y-2">
                 <AccordionItem value="years" className="border-none">
                   <AccordionTrigger className="rounded-md px-3 py-2 hover:bg-highlight hover:no-underline">
@@ -442,7 +444,7 @@ export default function CandidateSearch() {
                   </AccordionTrigger>
                   <AccordionContent>
                     <Command>
-                      <CommandInput placeholder="Minimum years..." />
+                      <CommandInput aria-label="Filter minimum years of experience" placeholder="Minimum years..." />
                       <CommandList className="max-h-40 overflow-auto">
                         {yearsOptions.map((y) => {
                           const sel = y === yearsFilter;
@@ -469,7 +471,7 @@ export default function CandidateSearch() {
                   </AccordionTrigger>
                   <AccordionContent>
                     <Command>
-                      <CommandInput placeholder="Filter by company..." />
+                      <CommandInput aria-label="Filter by company" placeholder="Filter by company..." />
                       <CommandList className="max-h-40 overflow-auto">
                         {(availableCompanies ?? []).map((co) => {
                           const sel = co.id === companyFilter;
@@ -496,6 +498,12 @@ export default function CandidateSearch() {
         </div>
       </motion.div>
 
+      <p role="status" className="sr-only">
+        {loading ? "Searching candidates…" : searchError
+          ? `${searchError.title}. ${searchError.message}`
+          : `${candidates.length} candidates on this page.`}
+      </p>
+
       {searchError && candidates.length > 0 && (
         <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm">
           <p className="font-semibold text-amber-700">{searchError.title}</p>
@@ -507,7 +515,8 @@ export default function CandidateSearch() {
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className={cn("space-y-4 transition-opacity duration-200", loading && candidates.length > 0 && "opacity-60 pointer-events-none")}
+        aria-busy={loading}
+        className={cn("space-y-4 transition-opacity duration-200", loading && candidates.length > 0 && "opacity-60")}
       >
         {loading && candidates.length === 0 ? (
           Array.from({ length: skeletonCount }).map((_, idx) => (
@@ -707,7 +716,7 @@ export default function CandidateSearch() {
           onClose={() => setSelectedCandidate(null)}
         />
       )}
-    </motion.main>
+    </motion.div>
   );
 }
 

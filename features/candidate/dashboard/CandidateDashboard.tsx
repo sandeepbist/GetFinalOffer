@@ -417,7 +417,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label="Decline invite"
+                          aria-label={`Decline invitation from ${invite.recruiterName}`}
                           className="text-text-muted hover:text-destructive hover:bg-destructive/10"
                           onClick={() =>
                             handleInviteResponse(invite.id, "rejected")
@@ -427,6 +427,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                         </Button>
                         <Button
                           size="sm"
+                          aria-label={`Accept invitation from ${invite.recruiterName}`}
                           className="min-w-[92px]"
                           onClick={() =>
                             handleInviteResponse(invite.id, "accepted")

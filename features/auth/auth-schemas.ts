@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp } from "drizzle-orm/pg-core";
+import { bigint, index, integer, pgTable, text, boolean, timestamp } from "drizzle-orm/pg-core";
 import { createId } from "@paralleldrive/cuid2";
 
 export const gfoUserTable = pgTable("gfo_user", {
@@ -10,6 +10,7 @@ export const gfoUserTable = pgTable("gfo_user", {
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
   role: text("role").notNull().default("candidate"),
+  twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -25,6 +26,7 @@ export const gfoSessionTable = pgTable("gfo_session", {
   expiresAt: timestamp("expires_at").notNull(),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
+  reviewerMfaVerified: boolean("reviewer_mfa_verified").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -59,4 +61,22 @@ export const gfoVerificationTable = pgTable("gfo_verification", {
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [index("gfo_verification_identifier_idx").on(table.identifier)]);
+
+export const gfoTwoFactorTable = pgTable("gfo_two_factor", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().unique()
+    .references(() => gfoUserTable.id, { onDelete: "cascade" }),
+  secret: text("secret").notNull(),
+  backupCodes: text("backup_codes").notNull(),
+  verified: boolean("verified").notNull().default(false),
+  failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+  lockedUntil: timestamp("locked_until"),
 });
+
+export const gfoAuthRateLimitTable = pgTable("gfo_auth_rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+}, (table) => [index("gfo_auth_rate_limit_last_request_idx").on(table.lastRequest)]);

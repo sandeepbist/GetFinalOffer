@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { motion } from "framer-motion";
 import {
@@ -45,8 +46,8 @@ export function LoginForm() {
           callbackURL: "/dashboard",
         },
         {
-          onSuccess: () => {
-            router.push("/dashboard");
+          onSuccess: ({ data }) => {
+            router.push(data.twoFactorRedirect ? "/auth/mfa" : "/dashboard");
             router.refresh();
           },
           onError: (ctx) => {
@@ -86,6 +87,8 @@ export function LoginForm() {
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted group-focus-within:text-primary transition-colors" />
                     <Input
                       {...field}
+                      type="email"
+                      autoComplete="email"
                       placeholder="name@company.com"
                       className="pl-10 h-10"
                     />
@@ -114,6 +117,7 @@ export function LoginForm() {
                     <Input
                       {...field}
                       type="password"
+                      autoComplete="current-password"
                       placeholder="Enter password"
                       className="pl-10 h-10"
                     />
@@ -149,6 +153,10 @@ export function LoginForm() {
             )}
           />
         </motion.div>
+
+        <Link href="/auth/reset-password" className="block text-sm text-primary underline">
+          Forgot password?
+        </Link>
 
         <motion.div
           initial={{ opacity: 0, y: 10 }}

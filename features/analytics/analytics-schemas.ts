@@ -7,6 +7,7 @@ import {
   real,
   integer,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const gfoSearchLogsTable = pgTable("gfo_search_logs", {
@@ -66,6 +67,6 @@ export const gfoGraphMetricsDailyTable = pgTable(
     createdAt: timestamp("created_at").defaultNow(),
   },
   (table) => [
-    index("graph_metrics_daily_lookup_idx").on(table.day, table.metricName),
+    uniqueIndex("graph_metrics_daily_lookup_idx").on(table.day, table.metricName),
   ]
 );

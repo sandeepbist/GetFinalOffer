@@ -10,8 +10,7 @@ import {
   gfoVerificationDocumentsTable,
   gfoAdminDecisionsTable,
 } from "@/db/schemas";
-import { getCurrentUser } from "@/lib/auth/current-user";
-import { isAdminEmail } from "@/lib/auth/admin";
+import { getReviewerAccess } from "@/lib/auth/reviewer";
 import { getVerificationSignedUrl } from "@/lib/verification-storage";
 import { notifyVerificationDecision } from "@/lib/email";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
@@ -21,10 +20,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const user = await getCurrentUser();
-    if (!isAdminEmail(user.email)) {
-      return ApiErrors.forbidden("Admin access required");
-    }
+    const access = await getReviewerAccess();
+    if (access.status === "anonymous") return ApiErrors.unauthorized();
+    if (access.status !== "allowed") return ApiErrors.forbidden("Reviewer MFA required");
 
     const requests = await db
       .select({
@@ -108,10 +106,10 @@ const reviewDecisionSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
-    if (!isAdminEmail(user.email)) {
-      return ApiErrors.forbidden("Admin access required");
-    }
+    const access = await getReviewerAccess();
+    if (access.status === "anonymous") return ApiErrors.unauthorized();
+    if (access.status !== "allowed") return ApiErrors.forbidden("Reviewer MFA required");
+    const { user } = access;
 
     const body: unknown = await req.json();
     const parsed = reviewDecisionSchema.safeParse(body);

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { getCurrentSession } from "@/lib/auth/current-user";
-import { isAdminEmail } from "@/lib/auth/admin";
+import { redirect } from "next/navigation";
+import { getReviewerAccess } from "@/lib/auth/reviewer";
 import { AdminShell } from "@/features/admin/dashboard/AdminShell";
 
 export const metadata: Metadata = {
@@ -13,11 +13,10 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Server-side gate: non-admins never receive the shell (or the admin email
-  // allowlist embedded in it) at all.
-  const session = await getCurrentSession();
-  const email = (session?.user as { email?: string } | undefined)?.email ?? "";
-  if (!isAdminEmail(email)) {
+  const access = await getReviewerAccess();
+  if (access.status === "anonymous") redirect("/auth");
+  if (access.status === "mfa-required") redirect("/reviewer-mfa");
+  if (access.status === "forbidden") {
     return (
       <main className="flex min-h-screen items-center justify-center bg-section px-6">
         <div className="max-w-md text-center">

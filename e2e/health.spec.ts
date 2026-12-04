@@ -42,15 +42,10 @@ test.describe('API Health Checks', () => {
 });
 
 test.describe('Page Load Health', () => {
-    test('should load landing page without errors', async ({ page }) => {
-        const errors: string[] = [];
-        page.on('pageerror', (error) => errors.push(error.message));
-
-        await page.goto('/');
-        await page.waitForLoadState('networkidle');
-
-        // Allow for minor console errors, just check page loaded
-        expect(page.url()).toContain('localhost');
+    test('should load the landing page at the configured origin', async ({ page }) => {
+        const response = await page.goto('/');
+        expect(response?.ok()).toBe(true);
+        await expect(page).toHaveURL('/');
     });
 
     test('should load auth page without errors', async ({ page }) => {

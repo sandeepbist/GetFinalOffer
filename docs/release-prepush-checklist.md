@@ -105,6 +105,13 @@ pnpm db:migrate
   - [ ] zero expansion trend
   - [ ] graph latency summary
 
+### Versioned resume uploads
+
+1. Confirm the web app and worker use the same Supabase project and have server-side storage credentials.
+2. Confirm the `Resume` bucket exists. Apply the migrations before deploying either service. The resume migration makes the bucket private and limits uploads to PDFs up to 10 MB.
+3. Replace all ingestion workers before enabling the new web deployment. Older workers cannot process versioned resume jobs.
+4. In staging, upload a PDF from the candidate dashboard. Confirm the previous PDF stays available while the replacement processes. Verify that the replacement becomes viewable after processing and that its direct storage URL requires authorization.
+
 ## 7) Documentation
 
 - [ ] `README.md` reflects current commands and architecture.

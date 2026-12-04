@@ -101,13 +101,14 @@ export function ResumeUploadCard({
             <DialogTitle>{active ? "Update resume" : "Upload resume"}</DialogTitle>
             <DialogDescription>Choose a PDF up to {MAX_RESUME_MB} MB.</DialogDescription>
             <input type="file" accept="application/pdf,.pdf" aria-label="Choose resume PDF"
-              disabled={busy} onChange={chooseFile} className="w-full rounded-md border border-border p-2 text-sm" />
-            {busy && <p role="status" className="text-sm text-text-muted">Uploading resume…</p>}
+              disabled={busy} onChange={chooseFile} className="w-full rounded-md border border-border p-2 text-sm focus-visible:ring-2 focus-visible:ring-ring" />
+            <p role="status" className={busy || resume ? "break-words text-sm text-text-muted" : "sr-only"}>
+              {busy ? "Uploading resume…" : resume && statusLabels[resume.status]}
+            </p>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             {unconfirmedId && !busy && (
               <Button onClick={() => void run(() => confirm(unconfirmedId))}>Confirm upload</Button>
             )}
-            {resume && <p className="break-words text-sm text-text-muted">{statusLabels[resume.status]}</p>}
           </DialogContent>
         </Dialog>
       )}

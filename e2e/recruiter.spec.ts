@@ -120,7 +120,7 @@ test.describe('Recruiter Candidate Search', () => {
                     success: true,
                     data: {
                         data: [mockCandidate],
-                        total: 1,
+                        total: 21,
                     },
                 }),
             });
@@ -132,25 +132,21 @@ test.describe('Recruiter Candidate Search', () => {
         await page.waitForLoadState('domcontentloaded');
         await expect(page.getByText('Alex Johnson')).toBeVisible();
 
-        await page.getByPlaceholder(/Search by role, skills/i).fill('React');
-        await page.waitForTimeout(900);
+        await page.getByRole('button', { name: 'Next', exact: true }).click();
+        await expect.poll(() => searchRequests.at(-1)).toContain('page=2');
+        const firstNewRequest = searchRequests.length;
 
-        await page.evaluate(async () => {
-            await fetch('/api/recruiter/candidates?page=1&pageSize=10&companyId=co_1');
-        });
-        await page.waitForTimeout(400);
+        const query = page.getByRole('textbox', { name: 'Search candidates' });
+        await query.fill('React');
+        await query.press('Enter');
+        await expect.poll(() => searchRequests.at(-1)).toContain('search=React');
+        const requestsForEdit = searchRequests.slice(firstNewRequest).map(url => new URL(url).searchParams);
+        expect(requestsForEdit.map(params => [params.get('page'), params.get('search')])).toEqual([['1', 'React']]);
 
-        const hasSearchParam = searchRequests.some((requestUrl) => {
-            const params = new URL(requestUrl).searchParams;
-            return params.get('search') === 'React';
-        });
-        expect(hasSearchParam).toBeTruthy();
-
-        const hasCompanyParam = searchRequests.some((requestUrl) => {
-            const params = new URL(requestUrl).searchParams;
-            return params.get('companyId') === 'co_1';
-        });
-        expect(hasCompanyParam).toBeTruthy();
+        await page.getByRole('button', { name: 'Filters', exact: true }).click();
+        await page.getByRole('button', { name: 'Company', exact: true }).click();
+        await page.getByRole('option', { name: 'Acme Inc', exact: true }).click();
+        await expect.poll(() => searchRequests.at(-1)).toContain('companyId=co_1');
     });
 
     test('should show explicit access error state for 403 responses', async ({ page }) => {

@@ -23,15 +23,15 @@ function bucketKey(bucket: string): string {
   return `${GRAPH_METRIC_PREFIX}:${bucket}`;
 }
 
-async function trackMetric(
+async function trackMetrics(
   bucket: string,
-  field: string,
-  amount: number,
-  client = redis
+  values: Record<string, number>
 ): Promise<void> {
   const key = bucketKey(bucket);
-  const pipeline = client.pipeline();
-  pipeline.hincrbyfloat(key, field, amount);
+  const pipeline = telemetryRedis.pipeline();
+  for (const [field, amount] of Object.entries(values)) {
+    pipeline.hincrbyfloat(key, field, amount);
+  }
   pipeline.expire(key, 60 * 60 * 24 * 14);
   pipeline.sadd(GRAPH_METRIC_BUCKET_SET_KEY, bucket);
   const result = await pipeline.exec();
@@ -43,43 +43,24 @@ export async function recordGraphOperationalMetric(
   amount = 1
 ): Promise<void> {
   const bucket = getMinuteBucket();
-  await trackMetric(bucket, metricName, amount, telemetryRedis);
+  await trackMetrics(bucket, { [metricName]: amount });
 }
 
 export async function recordGraphSearchMetrics(
   input: GraphMetricEnvelope
 ): Promise<void> {
   const bucket = getMinuteBucket();
-
-  await trackMetric(bucket, GRAPH_METRIC_NAMES.liveSearches, 1);
-
-  if (!input.graphEnabled) return;
-
-  await trackMetric(bucket, GRAPH_METRIC_NAMES.graphEnabled, 1);
-  await trackMetric(bucket, GRAPH_METRIC_NAMES.attempted, 1);
-  await trackMetric(
-    bucket,
-    GRAPH_METRIC_NAMES.expandedSkills,
-    Math.max(0, input.expandedSkillCount)
-  );
-  await trackMetric(
-    bucket,
-    GRAPH_METRIC_NAMES.latencyMsSum,
-    Math.max(0, input.graphLatencyMs)
-  );
-  await trackMetric(
-    bucket,
-    GRAPH_METRIC_NAMES.newCandidates,
-    Math.max(0, input.graphNewCandidatesFound)
-  );
-
-  if (input.graphFallbackUsed) {
-    await trackMetric(bucket, GRAPH_METRIC_NAMES.fallback, 1);
+  const values: Record<string, number> = { [GRAPH_METRIC_NAMES.liveSearches]: 1 };
+  if (input.graphEnabled) {
+    values[GRAPH_METRIC_NAMES.graphEnabled] = 1;
+    values[GRAPH_METRIC_NAMES.attempted] = 1;
+    values[GRAPH_METRIC_NAMES.expandedSkills] = Math.max(0, input.expandedSkillCount);
+    values[GRAPH_METRIC_NAMES.latencyMsSum] = Math.max(0, input.graphLatencyMs);
+    values[GRAPH_METRIC_NAMES.newCandidates] = Math.max(0, input.graphNewCandidatesFound);
+    if (input.graphFallbackUsed) values[GRAPH_METRIC_NAMES.fallback] = 1;
+    if (input.expandedSkillCount === 0) values[GRAPH_METRIC_NAMES.zeroExpansion] = 1;
   }
-
-  if (input.expandedSkillCount === 0) {
-    await trackMetric(bucket, GRAPH_METRIC_NAMES.zeroExpansion, 1);
-  }
+  await trackMetrics(bucket, values);
 }
 
 export async function listMetricBuckets(): Promise<string[]> {

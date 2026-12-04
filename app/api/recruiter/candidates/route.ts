@@ -50,7 +50,7 @@ async function searchCandidates(req: NextRequest) {
       return ApiErrors.forbidden("Recruiter access required");
     }
 
-    const result = await searchCandidatesHybrid(search, page, pageSize, { minYears, companyId }, viewer);
+    const result = await searchCandidatesHybrid(search, page, pageSize, { minYears, companyId }, viewer, after);
     const response = successResponse(result);
     response.headers.set("Cache-Control", "private, no-store");
     return response;

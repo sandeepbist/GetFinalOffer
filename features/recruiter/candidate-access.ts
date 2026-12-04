@@ -26,6 +26,21 @@ export async function getRecruiterViewer(userId: string) {
 
 export type RecruiterViewer = NonNullable<Awaited<ReturnType<typeof getRecruiterViewer>>>;
 
+function recruiterMembership(viewer: RecruiterViewer) {
+  return and(
+    eq(gfoRecruitersTable.userId, viewer.userId),
+    eq(gfoRecruitersTable.organisationId, viewer.organisationId),
+    eq(recruiterUser.role, "recruiter"),
+  );
+}
+
+export function recruiterMembershipExists(viewer: RecruiterViewer) {
+  return exists(db.select({ id: gfoRecruitersTable.userId })
+    .from(gfoRecruitersTable)
+    .innerJoin(recruiterUser, eq(recruiterUser.id, gfoRecruitersTable.userId))
+    .where(recruiterMembership(viewer)));
+}
+
 export function candidateVisibleToOrganisation(organisationId: string) {
   return and(
     eq(gfoCandidatesTable.discoverable, true),
@@ -76,8 +91,7 @@ export async function getVisibleCandidateContactDetails(
     .innerJoin(recruiterUser, eq(recruiterUser.id, gfoRecruitersTable.userId))
     .where(and(
       inArray(gfoCandidatesTable.userId, candidateIds),
-      eq(recruiterUser.role, "recruiter"),
-      eq(gfoRecruitersTable.organisationId, viewer.organisationId),
+      recruiterMembership(viewer),
       candidateVisibleToOrganisation(viewer.organisationId),
     ));
 }

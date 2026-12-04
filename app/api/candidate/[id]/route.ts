@@ -5,8 +5,6 @@ import {
   gfoCandidatesTable,
   gfoCandidateSkillsTable, gfoSkillsLibraryTable,
   gfoCandidateInterviewProgressTable,
-  gfoCandidateHiddenOrganisationsTable,
-  gfoRecruitersTable,
   gfoUserTable,
 } from "@/db/schemas";
 import type {
@@ -15,10 +13,15 @@ import type {
 } from "@/features/candidate/candidate-dto";
 import { VerificationStatus } from "@/features/candidate/dashboard/components/VerifyCallout";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { createResumeSignedUrl } from "@/lib/resume-storage";
+import { recruiterResumeDownloadUrl } from "@/lib/resume-storage";
+import {
+  candidateVisibleToOrganisation,
+  getRecruiterViewer,
+  getVisibleCandidateContactDetails,
+} from "@/features/recruiter/candidate-access";
 
 export async function GET(
-  req: NextRequest,
+  _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   let user;
@@ -35,45 +38,28 @@ export async function GET(
   }
 
   const { id: userId } = await context.params;
-
-  // Honour the candidate's stealth settings: if they hid the requesting
-  // recruiter's organisation, this profile must look exactly like any other
-  // candidate they cannot see — a 404, not a 403 that confirms existence.
-  const [recruiter] = await db
-    .select({ organisationId: gfoRecruitersTable.organisationId })
-    .from(gfoRecruitersTable)
-    .where(eq(gfoRecruitersTable.userId, user.id));
-
-  if (recruiter) {
-    const [hidden] = await db
-      .select({ id: gfoCandidateHiddenOrganisationsTable.id })
-      .from(gfoCandidateHiddenOrganisationsTable)
-      .where(
-        and(
-          eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, userId),
-          eq(
-            gfoCandidateHiddenOrganisationsTable.organisationId,
-            recruiter.organisationId
-          )
-        )
-      );
-    if (hidden) {
-      return NextResponse.json({ error: "Candidate not found" }, { status: 404 });
-    }
+  const viewer = await getRecruiterViewer(user.id);
+  if (!viewer) {
+    return NextResponse.json({ error: "Recruiter access required" }, { status: 403 });
   }
 
   const [cand] = await db
     .select({
+      name: gfoUserTable.name,
+      image: gfoUserTable.image,
       professionalTitle: gfoCandidatesTable.professionalTitle,
       currentRole: gfoCandidatesTable.currentRole,
       yearsExperience: gfoCandidatesTable.yearsExperience,
       location: gfoCandidatesTable.location,
       bio: gfoCandidatesTable.bio,
-      resumeUrl: gfoCandidatesTable.resumeUrl,
       verificationStatus: gfoCandidatesTable.verificationStatus,
     })
     .from(gfoCandidatesTable)
-    .where(eq(gfoCandidatesTable.userId, userId));
+    .innerJoin(gfoUserTable, eq(gfoUserTable.id, gfoCandidatesTable.userId))
+    .where(and(
+      eq(gfoCandidatesTable.userId, userId),
+      candidateVisibleToOrganisation(viewer.organisationId),
+    ));
 
   if (!cand) {
     return NextResponse.json({ error: "Candidate not found" }, { status: 404 });
@@ -105,14 +91,10 @@ export async function GET(
     .from(gfoCandidateInterviewProgressTable)
     .where(eq(gfoCandidateInterviewProgressTable.candidateUserId, userId));
 
-  const [userRow] = await db
-    .select({
-      name: gfoUserTable.name,
-      email: gfoUserTable.email,
-      image: gfoUserTable.image,
-    })
-    .from(gfoUserTable)
-    .where(eq(gfoUserTable.id, userId));
+  const [contact] = await getVisibleCandidateContactDetails(viewer, [userId]);
+  if (!contact) {
+    return NextResponse.json({ error: "Candidate not found" }, { status: 404 });
+  }
 
   const profileDTO: CandidateProfileSummaryDTO = {
     userId,
@@ -121,7 +103,7 @@ export async function GET(
     yearsExperience: cand.yearsExperience,
     location: cand.location,
     bio: cand.bio ?? "",
-    resumeUrl: (await createResumeSignedUrl(cand.resumeUrl)) ?? cand.resumeUrl,
+    resumeUrl: recruiterResumeDownloadUrl(userId, contact.resumeUrl),
     verificationStatus: cand.verificationStatus as VerificationStatus,
     skillIds: skillRows.map((r) => r.skillId),
     skills: skillRows.map((r) => r.name),
@@ -139,12 +121,12 @@ export async function GET(
 
   const full: CandidateFullProfileDTO = {
     user: {
-      name: userRow.name ?? "",
-      email: userRow.email ?? "",
-      image: userRow.image ?? "",
+      name: cand.name,
+      email: contact.email,
+      image: cand.image ?? "",
     },
     profile: profileDTO,
   };
 
-  return NextResponse.json(full);
+  return NextResponse.json(full, { headers: { "Cache-Control": "private, no-store" } });
 }

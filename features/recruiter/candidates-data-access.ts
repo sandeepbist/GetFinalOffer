@@ -4,16 +4,16 @@ import {
     gfoCandidatesTable,
     gfoCandidateSkillsTable,
     gfoSkillsLibraryTable,
-    gfoCandidateHiddenOrganisationsTable,
     gfoCandidateInterviewProgressTable,
     gfoCompaniesTable,
 } from "@/db/schemas";
-import { eq, and, gte, isNull, desc, inArray } from "drizzle-orm";
+import { eq, and, gte, desc, inArray } from "drizzle-orm";
+import { z } from "zod";
 import { generateEmbedding } from "@/lib/ai";
 import { supabase } from "@/lib/supabase";
-import { SemanticCache } from "@/lib/semantic-cache";
+import { SemanticCache, type CachedCandidateRank } from "@/lib/semantic-cache";
 import { SearchEngine } from "@/lib/search-engine";
-import { createResumeSignedUrl } from "@/lib/resume-storage";
+import { recruiterResumeDownloadUrl } from "@/lib/resume-storage";
 import { StrategistAgent, SearchStrategy } from "@/lib/agents/strategist";
 import { EvaluatorAgent } from "@/lib/agents/evaluator";
 import { getGraphBlendWeight, getGraphTopK } from "@/lib/graph/config";
@@ -25,10 +25,14 @@ import {
     expandGraphQuery,
 } from "@/features/graph/graph-data-access";
 import { crossEncoderRerank } from "@/lib/reranker/cross-encoder";
+import {
+    candidateVisibleToOrganisation,
+    getVisibleCandidateContactDetails,
+    type RecruiterViewer,
+} from "./candidate-access";
 import type {
     CandidateSummaryDTO,
     CandidateSearchFilters,
-    CandidateMatchResult,
     CandidateInterviewPreviewDTO,
     SearchResult
 } from "@/features/recruiter/candidates-dto";
@@ -38,48 +42,53 @@ const THRESHOLD_LOOSE = 0.10;
 const RECALL_POOL_SIZE = 50;
 const LIVE_POOL_SIZE = 200;
 
-interface SearchExecutionContext {
-    userId?: string;
-}
+const matchRanks = z.array(z.object({ candidate_id: z.string(), match_score: z.number() }));
 
 function paginateResults<T>(items: T[], page: number, pageSize: number): T[] {
     const start = (page - 1) * pageSize;
     return items.slice(start, start + pageSize);
 }
 
-/**
- * Results (cached and fresh) carry the resume's storage path. Mint a fresh
- * signed URL only at the response boundary so a 1-hour link never outlives
- * itself inside the 24-hour search cache.
- */
-async function withSignedResumeUrls(result: SearchResult): Promise<SearchResult> {
-    const paths = result.data
-        .map((c) => c.resumeUrl)
-        .filter((p): p is string => Boolean(p));
-    if (paths.length === 0) return result;
-
-    const unique = Array.from(new Set(paths));
-    const signed = new Map(
-        await Promise.all(
-            unique.map(async (path) => [path, await createResumeSignedUrl(path)] as const)
-        )
-    );
+async function toSearchResponse(
+    candidates: CandidateSummaryDTO[],
+    viewer: RecruiterViewer,
+    page: number,
+    pageSize: number,
+    graphTelemetry: GraphMetricEnvelope,
+): Promise<SearchResult> {
+    // Read current visibility and consent before counting or releasing fields.
+    const contacts = await getVisibleCandidateContactDetails(viewer, candidates.map(({ id }) => id));
+    const byId = new Map(contacts.map((contact) => [contact.id, contact]));
+    const visible = candidates.filter(({ id }) => byId.has(id));
 
     return {
-        ...result,
-        data: result.data.map((c) => ({
-            ...c,
-            resumeUrl: c.resumeUrl ? (signed.get(c.resumeUrl) ?? undefined) : undefined,
-            profilePreview: c.profilePreview
-                ? {
-                    ...c.profilePreview,
-                    resumeUrl: c.profilePreview.resumeUrl
-                        ? (signed.get(c.profilePreview.resumeUrl) ?? "")
-                        : "",
-                }
-                : c.profilePreview,
-        })),
+        total: visible.length,
+        graphTelemetry,
+        data: paginateResults(visible, page, pageSize).map((candidate) => {
+            const contact = byId.get(candidate.id);
+            const email = contact?.email || undefined;
+            const resumeUrl = recruiterResumeDownloadUrl(candidate.id, contact?.resumeUrl ?? "") || undefined;
+            return {
+                ...candidate,
+                email,
+                resumeUrl,
+                profilePreview: candidate.profilePreview && {
+                    ...candidate.profilePreview,
+                    email: email ?? "",
+                    resumeUrl: resumeUrl ?? "",
+                },
+            };
+        }),
     };
+}
+
+async function hydrateCachedRanks(
+    ranks: CachedCandidateRank[],
+    filters: CandidateSearchFilters,
+): Promise<CandidateSummaryDTO[]> {
+    const hydrated = await hydrateCandidates(ranks.map(({ id }) => id), filters);
+    const byId = new Map(ranks.map((rank) => [rank.id, rank]));
+    return hydrated.data.map((candidate) => ({ ...candidate, ...byId.get(candidate.id) }));
 }
 
 function dedupeIds(ids: string[]): string[] {
@@ -130,28 +139,20 @@ export async function searchCandidatesHybrid(
     query: string,
     page: number,
     pageSize: number,
-    filters: CandidateSearchFilters,
-    context: SearchExecutionContext = {}
+    searchFilters: Omit<CandidateSearchFilters, "recruiterOrgId">,
+    viewer: RecruiterViewer,
 ): Promise<SearchResult> {
+    const filters = { ...searchFilters, recruiterOrgId: viewer.organisationId };
 
-    if (page === 1) {
-        try {
-            const cached = await SemanticCache.findExact(query, filters);
-            if (cached) {
-                console.debug("L1 cache hit");
-                await safeRecordGraphMetrics(graphMetricDefaults());
-                return withSignedResumeUrls({
-                    data: cached.candidates,
-                    total: cached.total,
-                    graphTelemetry: graphMetricDefaults(),
-                });
-            }
-        } catch (err) {
-            console.error("Cache Read Error", err);
-        }
+    const cached = await SemanticCache.findExact(query, filters);
+    if (cached) {
+        const metrics = graphMetricDefaults();
+        await safeRecordGraphMetrics(metrics);
+        const candidates = await hydrateCachedRanks(cached, filters);
+        return toSearchResponse(candidates, viewer, page, pageSize, metrics);
     }
 
-    const graphDecision = decideGraphExecution(query, context.userId);
+    const graphDecision = decideGraphExecution(query, viewer.userId);
     const graphMode = graphDecision.mode;
     const graphAllowed = graphDecision.enabled;
 
@@ -194,7 +195,6 @@ export async function searchCandidatesHybrid(
                 LIVE_POOL_SIZE
             );
             graphLiveIds = graphPool.ids;
-            graphMetrics.graphNewCandidatesFound = graphLiveIds.filter((id) => !liveResult.ids.includes(id)).length;
         }
 
         const combinedLiveIds = graphMode === "on"
@@ -206,6 +206,9 @@ export async function searchCandidatesHybrid(
 
             const baseScores = buildRankScoreMap(combinedLiveIds);
             const hydratedLive = await hydrateCandidates(combinedLiveIds, filters, baseScores);
+            graphMetrics.graphNewCandidatesFound = hydratedLive.data.filter(
+                ({ id }) => graphLiveIds.includes(id) && !liveResult.ids.includes(id)
+            ).length;
 
             if (hydratedLive.total > 0) {
                 hydratedLive.data = applyGraphScoresToCandidates(
@@ -222,37 +225,24 @@ export async function searchCandidatesHybrid(
                     hydratedLive.data = await crossEncoderRerank(query, hydratedLive.data);
                 }
 
-                const pageResult = {
-                    data: paginateResults(hydratedLive.data, page, pageSize),
-                    total: hydratedLive.total,
-                    graphTelemetry: graphMetrics,
-                };
-
                 if (page === 1) {
-                    SemanticCache.set(query, filters, pageResult).catch(console.error);
+                    SemanticCache.set(query, filters, hydratedLive.data).catch(console.error);
                 }
 
                 await safeRecordGraphMetrics(graphMetrics);
-                return withSignedResumeUrls(pageResult);
+                return toSearchResponse(hydratedLive.data, viewer, page, pageSize, graphMetrics);
             }
         }
-
-        if (!query) {
-            await safeRecordGraphMetrics(graphMetricDefaults());
-            const browse = await getBrowseResults(page, pageSize, filters);
-            return withSignedResumeUrls({
-                ...browse,
-                graphTelemetry: graphMetricDefaults(),
-            });
-        }
-
     } catch (e) {
         console.warn("Live Search Failed", e);
     }
 
-    const matchScores: Record<string, number> = {};
-    const matchHighlights: Record<string, string> = {};
-    let queryVector: number[] | undefined;
+    if (!query.trim()) {
+        const metrics = graphMetricDefaults();
+        await safeRecordGraphMetrics(metrics);
+        const browse = await getBrowseResults(filters);
+        return toSearchResponse(browse.data, viewer, page, pageSize, metrics);
+    }
 
     try {
         const resolvedStrategy = strategy || await StrategistAgent.analyzeQuery(query);
@@ -260,17 +250,13 @@ export async function searchCandidatesHybrid(
 
         console.debug("Search strategy:", resolvedStrategy);
 
-        queryVector = await generateEmbedding(resolvedStrategy.semanticFocus);
+        const queryVector = await generateEmbedding(resolvedStrategy.semanticFocus);
 
-        const semanticCached = await SemanticCache.findSemantic(queryVector);
+        const semanticCached = await SemanticCache.findSemantic(queryVector, filters);
         if (semanticCached) {
-            console.debug("L2 semantic cache hit");
             await safeRecordGraphMetrics(graphMetrics);
-            return withSignedResumeUrls({
-                data: semanticCached.candidates,
-                total: semanticCached.total,
-                graphTelemetry: graphMetrics,
-            });
+            const candidates = await hydrateCachedRanks(semanticCached, filters);
+            return toSearchResponse(candidates, viewer, page, pageSize, graphMetrics);
         }
 
         const runSearch = async (threshold: number, forceVectorOnly = false) => {
@@ -285,7 +271,7 @@ export async function searchCandidatesHybrid(
                 match_count: RECALL_POOL_SIZE,
                 min_experience: filters.minYears,
                 blocked_org_ids: [filters.recruiterOrgId],
-            });
+            }).select("candidate_id,match_score");
         };
 
         const [response, graphCandidateIds] = await Promise.all([
@@ -300,21 +286,14 @@ export async function searchCandidatesHybrid(
                 : Promise.resolve([] as string[])
         ]);
 
-        let rawMatches = (response.data || []) as CandidateMatchResult[];
+        let rawMatches = matchRanks.safeParse(response.data).data ?? [];
 
         if (rawMatches.length === 0) {
             const looseResponse = await runSearch(THRESHOLD_LOOSE, true);
-            rawMatches = (looseResponse.data || []) as CandidateMatchResult[];
+            rawMatches = matchRanks.safeParse(looseResponse.data).data ?? [];
         }
 
-        rawMatches.forEach((m) => {
-            matchScores[m.candidate_id] = m.match_score;
-            matchHighlights[m.candidate_id] = m.match_content;
-        });
-
-        if (graphCandidateIds.length > 0) {
-            graphMetrics.graphNewCandidatesFound = graphCandidateIds.filter((id) => !(id in matchScores)).length;
-        }
+        const matchScores = Object.fromEntries(rawMatches.map((m) => [m.candidate_id, m.match_score]));
 
         const finalCandidateIds = graphMode === "on"
             ? dedupeIds([...rawMatches.map((m) => m.candidate_id), ...graphCandidateIds])
@@ -324,8 +303,10 @@ export async function searchCandidatesHybrid(
             finalCandidateIds,
             filters,
             matchScores,
-            matchHighlights
         );
+        graphMetrics.graphNewCandidatesFound = hydratedMatches.data.filter(
+            ({ id }) => graphCandidateIds.includes(id) && !Object.hasOwn(matchScores, id)
+        ).length;
 
         hydratedMatches.data = applyGraphScoresToCandidates(
             hydratedMatches.data,
@@ -341,27 +322,23 @@ export async function searchCandidatesHybrid(
             hydratedMatches.data = await crossEncoderRerank(query, hydratedMatches.data);
         }
 
-        let pageCandidates = paginateResults(hydratedMatches.data, page, pageSize);
+        const pageCandidates = paginateResults(hydratedMatches.data, page, pageSize);
 
-        if (query.trim() && pageCandidates.length > 0) {
-            pageCandidates = await EvaluatorAgent.evaluateCandidates(query, pageCandidates);
+        if (pageCandidates.length > 0) {
+            const evaluated = await EvaluatorAgent.evaluateCandidates(query, pageCandidates);
+            const byId = new Map(evaluated.map((candidate) => [candidate.id, candidate]));
+            hydratedMatches.data = hydratedMatches.data.map((candidate) => byId.get(candidate.id) ?? candidate);
         }
 
-        const finalResult: SearchResult = {
-            data: pageCandidates,
-            total: hydratedMatches.total,
-            graphTelemetry: graphMetrics,
-        };
-
-        if (page === 1 && finalResult.data.length > 0) {
-            SemanticCache.set(query, filters, finalResult, queryVector)
+        if (page === 1 && hydratedMatches.data.length > 0) {
+            SemanticCache.set(query, filters, hydratedMatches.data, queryVector)
                 .catch((err) => console.error("Cache Write Error", err));
         }
 
-        graphMetrics.blendVariant = finalResult.data[0]?.blendVariant;
+        graphMetrics.blendVariant = pageCandidates[0]?.blendVariant;
         await safeRecordGraphMetrics(graphMetrics);
 
-        return withSignedResumeUrls(finalResult);
+        return toSearchResponse(hydratedMatches.data, viewer, page, pageSize, graphMetrics);
 
     } catch (error) {
         console.error("Vector Search Failed", error);
@@ -372,43 +349,24 @@ export async function searchCandidatesHybrid(
 }
 
 async function getBrowseResults(
-    page: number,
-    pageSize: number,
     filters: CandidateSearchFilters
 ): Promise<SearchResult> {
     const rows = await db
         .select({ id: gfoCandidatesTable.userId })
         .from(gfoCandidatesTable)
-        .leftJoin(
-            gfoCandidateHiddenOrganisationsTable,
-            and(
-                eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, gfoCandidatesTable.userId),
-                eq(gfoCandidateHiddenOrganisationsTable.organisationId, filters.recruiterOrgId)
-            )
-        )
         .where(and(
             gte(gfoCandidatesTable.yearsExperience, filters.minYears),
-            isNull(gfoCandidateHiddenOrganisationsTable.id)
+            candidateVisibleToOrganisation(filters.recruiterOrgId),
         ))
         .orderBy(desc(gfoCandidatesTable.createdAt));
 
-    const ids = Array.from(new Set(rows.map((r) => r.id)));
-
-    if (ids.length === 0) return { data: [], total: 0 };
-
-    const hydrated = await hydrateCandidates(ids, filters);
-
-    return {
-        data: paginateResults(hydrated.data, page, pageSize),
-        total: hydrated.total
-    };
+    return hydrateCandidates(rows.map(({ id }) => id), filters);
 }
 
 async function hydrateCandidates(
     candidateIds: string[],
     filters: CandidateSearchFilters,
     matchScores: Record<string, number> = {},
-    matchHighlights: Record<string, string> = {}
 ): Promise<SearchResult> {
     if (candidateIds.length === 0) return { data: [], total: 0 };
 
@@ -417,28 +375,19 @@ async function hydrateCandidates(
             id: gfoUserTable.id,
             name: gfoUserTable.name,
             image: gfoUserTable.image,
-            email: gfoUserTable.email,
             title: gfoCandidatesTable.professionalTitle,
             currentRole: gfoCandidatesTable.currentRole,
             location: gfoCandidatesTable.location,
             yearsExperience: gfoCandidatesTable.yearsExperience,
             bio: gfoCandidatesTable.bio,
             verificationStatus: gfoCandidatesTable.verificationStatus,
-            resumeUrl: gfoCandidatesTable.resumeUrl,
         })
         .from(gfoUserTable)
         .innerJoin(gfoCandidatesTable, eq(gfoCandidatesTable.userId, gfoUserTable.id))
-        .leftJoin(
-            gfoCandidateHiddenOrganisationsTable,
-            and(
-                eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, gfoCandidatesTable.userId),
-                eq(gfoCandidateHiddenOrganisationsTable.organisationId, filters.recruiterOrgId)
-            )
-        )
         .where(and(
             inArray(gfoCandidatesTable.userId, candidateIds),
             gte(gfoCandidatesTable.yearsExperience, filters.minYears),
-            isNull(gfoCandidateHiddenOrganisationsTable.id)
+            candidateVisibleToOrganisation(filters.recruiterOrgId),
         ));
 
     const userIds = rows.map((r) => r.id);
@@ -506,23 +455,18 @@ async function hydrateCandidates(
         id: r.id,
         name: r.name,
         image: r.image,
-        email: r.email,
         title: r.title ?? "Untitled",
         location: r.location,
         yearsExperience: r.yearsExperience,
         skills: skillsMap[r.id] || [],
         companyCleared: null,
         bio: r.bio,
-        matchHighlight: matchHighlights[r.id],
         matchScore: matchScores[r.id],
-        aiReasoning: undefined,
         verificationStatus: r.verificationStatus,
-        // Storage path; converted to a signed URL at the response boundary.
-        resumeUrl: r.resumeUrl,
         profilePreview: {
             id: r.id,
             name: r.name,
-            email: r.email,
+            email: "",
             image: r.image,
             title: r.title ?? "Untitled",
             currentRole: r.currentRole,
@@ -530,7 +474,7 @@ async function hydrateCandidates(
             yearsExperience: r.yearsExperience,
             bio: r.bio,
             verificationStatus: r.verificationStatus,
-            resumeUrl: r.resumeUrl,
+            resumeUrl: "",
             skills: skillsMap[r.id] || [],
             interviewProgress: interviewMap[r.id] || [],
         },

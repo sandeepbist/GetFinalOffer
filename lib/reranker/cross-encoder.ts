@@ -52,8 +52,6 @@ export function buildCandidatePassage(c: CandidateSummaryDTO): string {
     if (c.bio) {
         // Use first 150 chars of bio
         parts.push(c.bio.substring(0, 150).replace(/\s+/g, " ").trim());
-    } else if (c.matchHighlight) {
-        parts.push(c.matchHighlight.substring(0, 150).replace(/\s+/g, " ").trim());
     }
     return parts.join(" | ");
 }

@@ -62,12 +62,6 @@ export interface CandidateSearchFilters {
   recruiterOrgId: string;
   companyId?: string;
 }
-export interface CandidateMatchResult {
-  candidate_id: string;
-  match_score: number;
-  match_content: string;
-}
-
 export interface GraphSearchTelemetryDTO {
   graphEnabled: boolean;
   graphLatencyMs: number;

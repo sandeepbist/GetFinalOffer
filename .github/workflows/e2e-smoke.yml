@@ -112,6 +112,11 @@ jobs:
       - name: Apply migrations and seed fixture users
         run: pnpm e2e:seed
 
+      - name: Rehearse PostgreSQL restore
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/e2e/rehearse-database-restore.sh "$POSTGRES_CONTAINER"
+
       - name: Run full Playwright suite
         run: pnpm test
 

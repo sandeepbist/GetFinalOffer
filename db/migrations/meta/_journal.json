@@ -134,6 +134,13 @@
       "when": 1796418594351,
       "tag": "20261204210954_candidate_account_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796419552954,
+      "tag": "20261204212552_saved_search_digests",
+      "breakpoints": true
     }
   ]
 }

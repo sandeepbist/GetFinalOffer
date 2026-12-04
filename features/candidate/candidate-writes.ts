@@ -111,6 +111,10 @@ export async function replaceHiddenOrganisations(userId: string, ids: string[]) 
     if (found.length) {
       await tx.insert(hiddenOrganisations).values(found.map(({ id }) => ({ candidateUserId: userId, organisationId: id })));
     }
-    return previous.filter(({ organisationId }) => !uniqueIds.includes(organisationId));
+    const revealed = previous.filter(({ organisationId }) => !uniqueIds.includes(organisationId));
+    if (revealed.length) {
+      await tx.update(candidates).set({ updatedAt: new Date() }).where(eq(candidates.userId, userId));
+    }
+    return revealed;
   });
 }

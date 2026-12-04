@@ -126,6 +126,12 @@ pnpm db:migrate
 3. In staging, export a synthetic candidate with a resume and verification file. Open both download links. Delete the account with a current password and confirm other sessions and recruiter reads lose access.
 4. Check the receipt under **Admin → Account Deletions**. The worker waits 130 minutes before purging external data to allow existing signed uploads to expire. After completion, verify the private objects and search projections are gone.
 
+### Saved-search digests
+
+1. Apply the saved-search migration before deploying the app and worker.
+2. Set `RESEND_API_KEY`, `EMAIL_FROM`, and `NEXT_PUBLIC_APP_URL` or `BETTER_AUTH_URL` on the worker.
+3. In staging, save a recruiter search and opt into email. Add a matching fixture candidate. Confirm the next digest links back to candidate search. Pause the fixture candidate's discovery and confirm a fresh saved search sends no notification for that candidate.
+
 ## 7) Documentation
 
 - [ ] `README.md` reflects current commands and architecture.

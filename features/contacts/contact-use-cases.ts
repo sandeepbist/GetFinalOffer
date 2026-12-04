@@ -19,7 +19,12 @@ export function sendInvite(
 
 export async function getRecruiterContacts(): Promise<RecruiterContactDTO[]> {
   const res = await repoGetRecruiterContacts();
-  return res.ok && res.data ? res.data : [];
+  if (!res.ok || !res.data) throw new Error("Could not load recruiter outreach");
+  return res.data;
+}
+
+export function recruiterContactsCacheKey(userId: string) {
+  return `recruiter-contacts:${userId}`;
 }
 
 export async function getCandidateInvites(): Promise<CandidateInviteDTO[]> {

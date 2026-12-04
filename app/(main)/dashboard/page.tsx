@@ -24,6 +24,6 @@ export default async function DashboardPage() {
       <CandidateDashboard user={user} />
     </>
   ) : (
-    <RecruiterDashboard user={user} />
+    <RecruiterDashboard key={user.id} user={user} />
   );
 }

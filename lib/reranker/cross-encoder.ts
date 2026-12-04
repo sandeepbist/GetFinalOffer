@@ -12,14 +12,19 @@ declare const __non_webpack_require__: NodeJS.Require;
 let worker: Worker | undefined;
 let finishBatch: ((logits: number[] | null) => void) | undefined;
 
-function startWorker(): Worker {
+function resolveRuntimePath(): string {
     // Keep Node's package resolution visible to the serverless file tracer.
-    const runtimePath = typeof __non_webpack_require__ === "function"
-        ? __non_webpack_require__.resolve("@xenova/transformers")
-        : createRequire(resolve("package.json")).resolve("@xenova/transformers");
+    if (typeof __non_webpack_require__ === "function") {
+        return __non_webpack_require__.resolve("@xenova/transformers");
+    }
+    const { resolve: resolvePackage } = createRequire(resolve("package.json"));
+    return resolvePackage("@xenova/transformers");
+}
+
+function startWorker(): Worker {
     const next = new Worker(resolve("lib/reranker/inference-worker.mjs"), {
         execArgv: [],
-        workerData: { runtimePath },
+        workerData: { runtimePath: resolveRuntimePath() },
     });
     next.on("message", (logits: number[] | null) => {
         const finish = finishBatch;

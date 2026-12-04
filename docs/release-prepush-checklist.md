@@ -74,9 +74,10 @@ pnpm graph:backfill-idf
 ```bash
 pnpm graph:warmup
 ```
-- [ ] Ensure the hybrid search RPC exists in the target database:
+- [ ] Enable `vector` before the first migration on a new database. Apply
+      migrations to install or update `match_candidates_hybrid`.
 ```bash
-psql "$DATABASE_URL" -f db/sql/match_candidates_hybrid.sql
+pnpm db:migrate
 ```
 
 ## 5) Feature-Flag Safety
@@ -90,6 +91,8 @@ psql "$DATABASE_URL" -f db/sql/match_candidates_hybrid.sql
 ## 6) Deploy Verification
 
 - [ ] Web/API env vars set in Vercel.
+- [ ] Set `SUPABASE_SERVICE_ROLE_KEY` in the server environment. The hybrid
+      search function is restricted to the database owner and service role.
 - [ ] Worker env vars set in Railway.
 - [ ] Neo4j credentials set in both runtime environments where graph path executes.
 - [ ] Post-deploy warmup completed.

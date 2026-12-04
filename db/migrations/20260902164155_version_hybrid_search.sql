@@ -1,10 +1,3 @@
--- GetFinalOffer — hybrid candidate search RPC
---
--- Creates the match_candidates_hybrid function that the semantic search path
--- (features/recruiter/candidates-data-access.ts) calls through Supabase.
--- Run this once against your Postgres/Supabase project, after applying the
--- Drizzle migrations (pnpm db:migrate) and enabling the pgvector extension.
---
 -- Parameters (as invoked by the app):
 --   query_embedding  : vector(1536) — embedding of the recruiter's query
 --   query_text       : text         — tsquery-style boolean string ('"a" OR "b"'), '' disables text matching
@@ -22,13 +15,15 @@
 -- greatest() discarded, and needs no score-scale normalization between arms.
 
 create extension if not exists vector;
+--> statement-breakpoint
 
 -- Full-text search index over resume chunks (BM25-style ranking).
 create index if not exists chunk_content_fts_idx
   on gfo_candidate_resume_chunks
   using gin (to_tsvector('english', chunk_content));
+--> statement-breakpoint
 
-create or replace function match_candidates_hybrid(
+create or replace function public.match_candidates_hybrid(
   query_embedding vector(1536),
   query_text text,
   match_threshold float default 0.32,
@@ -42,6 +37,7 @@ returns table (
   match_content text
 )
 language plpgsql stable
+set search_path = public, extensions
 as $$
 declare
   ts_query tsquery;
@@ -57,35 +53,22 @@ begin
 
   return query
   with
-  -- BM25-style text arm: rank resume chunks per candidate.
   text_matches as (
-    select
+    select distinct on (ch.candidate_user_id)
       ch.candidate_user_id as cand_id,
-      row_number() over (
-        order by ts_rank_cd(
-          to_tsvector('english', ch.chunk_content),
-          ts_query
-        ) desc
-      ) as arm_rank,
-      ts_rank_cd(
-        to_tsvector('english', ch.chunk_content),
-        ts_query
-      ) as text_rank,
+      ts_rank_cd(to_tsvector('english', ch.chunk_content), ts_query) as text_rank,
       ch.chunk_content as best_chunk
     from gfo_candidate_resume_chunks ch
     where ts_query is not null
       and query_text <> ''
       and to_tsvector('english', ch.chunk_content) @@ ts_query
+    order by ch.candidate_user_id, text_rank desc, ch.id
   ),
-  -- Best text hit per candidate (highest-ranked chunk).
   text_best as (
-    select
-      cand_id,
-      arm_rank,
-      best_chunk
+    select cand_id, row_number() over (order by text_rank desc, cand_id) as arm_rank, best_chunk
     from text_matches
-    where arm_rank <= 200
-    order by arm_rank
+    order by text_rank desc, cand_id
+    limit 200
   ),
   -- Vector arm: nearest chunk per candidate inside the distance threshold.
   vector_best as (
@@ -138,7 +121,19 @@ begin
 end;
 $$;
 
--- The app relies on permissive execution from the anon/service-role role that
--- Supabase exposes. On a plain Postgres deployment, grant to the role your
--- app connects as, e.g.:
---   grant execute on function match_candidates_hybrid to app_user;
+--> statement-breakpoint
+revoke execute on function public.match_candidates_hybrid(vector, text, float, int, int, text[]) from public;
+--> statement-breakpoint
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke execute on function public.match_candidates_hybrid(vector, text, float, int, int, text[]) from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    revoke execute on function public.match_candidates_hybrid(vector, text, float, int, int, text[]) from authenticated;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.match_candidates_hybrid(vector, text, float, int, int, text[]) to service_role;
+  end if;
+end;
+$$;

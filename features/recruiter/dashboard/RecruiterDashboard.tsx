@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { motion } from "framer-motion";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Card,
@@ -12,297 +11,158 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Search, ArrowRight, Sparkles, Users, Clock3, CheckCircle2 } from "lucide-react";
+import { ArrowRight, CalendarDays, Search, Users } from "lucide-react";
 import type { TUserAuth } from "@/lib/auth/auth-types";
-import { getRecruiterContacts } from "@/features/contacts/contact-use-cases";
+import { getRecruiterContacts, recruiterContactsCacheKey } from "@/features/contacts/contact-use-cases";
 import type { RecruiterContactDTO } from "@/features/contacts/contact-dto";
 import { useCachedFetch } from "@/hooks/use-cached-fetch";
 
-/* ── Animation helpers ── */
-const ease = [0.22, 1, 0.36, 1] as const;
-const stagger = (i: number) => ({ duration: 0.5, delay: 0.05 + i * 0.08, ease });
+const PAGE_SIZE = 20;
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-function FadeUp({ children, index = 0, className }: { children: React.ReactNode; index?: number; className?: string }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 18 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={stagger(index)}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
-}
+const statusBadges = {
+  accepted: { label: "Accepted", className: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
+  rejected: { label: "Declined", className: "border-destructive/30 bg-destructive/10 text-destructive" },
+  pending: { label: "Pending", className: "border-border/80 bg-highlight text-text-muted" },
+};
 
-/* ── Metric Skeleton ── */
-function MetricSkeleton() {
-  return (
-    <div className="rounded-xl border border-border/80 bg-background/65 p-4">
-      <Skeleton className="h-3 w-16 rounded" />
-      <Skeleton className="mt-3 h-7 w-10 rounded" />
-    </div>
-  );
-}
-
-/* ── Dashboard Skeleton ── */
-function DashboardSkeleton() {
-  return (
-    <main className="min-h-screen bg-section px-6 py-8">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7">
-        <Card className="overflow-hidden border-border/80">
-          <CardContent className="grid gap-6 p-7 md:grid-cols-[1.4fr_1fr]">
-            <div className="space-y-2.5">
-              <Skeleton className="h-3 w-28" />
-              <Skeleton className="h-8 w-64 rounded-xl" />
-              <Skeleton className="h-4 w-80" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <MetricSkeleton />
-              <MetricSkeleton />
-              <MetricSkeleton />
-              <MetricSkeleton />
-            </div>
-          </CardContent>
-        </Card>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Skeleton className="h-60 rounded-2xl lg:col-span-2" />
-          <Skeleton className="h-60 rounded-2xl" />
-        </div>
-        <Skeleton className="h-64 rounded-2xl" />
-      </div>
-    </main>
-  );
-}
+const emailLabels = {
+  queued: "Email queued",
+  accepted: "Email accepted by provider",
+  failed: "Email failed",
+  cancelled: "Email cancelled",
+};
 
 export default function RecruiterDashboard({ user }: { user: TUserAuth }) {
   const { data: contacts, loading, error, refresh } = useCachedFetch<RecruiterContactDTO[]>(
-    "recruiter-contacts",
-    getRecruiterContacts
+    recruiterContactsCacheKey(user.id),
+    getRecruiterContacts,
   );
+  const [page, setPage] = useState(1);
+  const outreachHeading = useRef<HTMLHeadingElement>(null);
+  const counts = useMemo(() => {
+    const totals = { accepted: 0, pending: 0, rejected: 0 };
+    for (const contact of contacts ?? []) totals[contact.status]++;
+    return totals;
+  }, [contacts]);
 
-  const acceptedCount = useMemo(
-    () => (contacts ?? []).filter((c) => c.status === "accepted").length,
-    [contacts]
-  );
-  const pendingCount = useMemo(
-    () => (contacts ?? []).filter((c) => c.status === "pending").length,
-    [contacts]
-  );
-  const rejectedCount = useMemo(
-    () => (contacts ?? []).filter((c) => c.status === "rejected").length,
-    [contacts]
-  );
+  const total = contacts?.length ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const visibleContacts = contacts?.slice(start, start + PAGE_SIZE) ?? [];
+  const range = visibleContacts.length === 1 ? String(start + 1) : `${start + 1}–${start + visibleContacts.length}`;
+  const metrics = [
+    { label: "Outreach", value: total },
+    { label: "Accepted", value: counts.accepted },
+    { label: "Pending", value: counts.pending },
+    { label: "Declined", value: counts.rejected },
+  ];
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "accepted":
-        return (
-          <Badge className="border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-            Accepted
-          </Badge>
-        );
-      case "rejected":
-        return (
-          <Badge className="border-destructive/30 bg-destructive/10 text-destructive">
-            Rejected
-          </Badge>
-        );
-      default:
-        return (
-          <Badge variant="outline" className="border-border/80 bg-highlight text-text-muted">
-            Pending
-          </Badge>
-        );
-    }
-  };
-
-  if (loading && !contacts) return <DashboardSkeleton />;
-
-  if (error && !contacts) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-section px-6">
-        <Card className="max-w-md border-border/80 bg-surface">
-          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-            <p className="text-sm font-medium text-heading">Could not load your outreach</p>
-            <p className="text-xs text-text-muted">
-              The dashboard data failed to load. Check your connection and try again.
-            </p>
-            <Button onClick={refresh} className="mt-2">Retry</Button>
-          </CardContent>
-        </Card>
-      </main>
-    );
+  function showPage(next: number) {
+    setPage(next);
+    outreachHeading.current?.focus();
   }
 
-  const contactList = contacts ?? [];
-
   return (
-    <motion.main
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.4, ease }}
-      className="min-h-screen bg-section px-6 py-8"
-    >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7">
-        {/* ── Welcome Card ── */}
-        <FadeUp index={0}>
-          <Card className="overflow-hidden border-border/80 bg-linear-to-br from-surface via-surface to-highlight/60">
-            <CardContent className="grid gap-6 p-7 md:grid-cols-[1.4fr_1fr]">
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-subtle">
-                  Recruiter Workspace
-                </p>
-                <h1 className="text-3xl font-bold tracking-tight text-heading">
-                  Welcome back, {user.name}
-                </h1>
-                <p className="max-w-xl text-sm text-text-muted">
-                  Review outreach activity, discover high-signal candidates, and move faster with focused search.
-                </p>
+    <main className="min-h-screen bg-section px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="min-w-0 break-words text-2xl font-bold tracking-tight text-heading sm:text-3xl">
+            Welcome back, {user.name}
+          </h1>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link href="/recruiter/candidates">
+                <Search aria-hidden="true" />
+                Open Candidate Search
+                <ArrowRight aria-hidden="true" />
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/recruiter/openings">Job openings</Link>
+            </Button>
+          </div>
+        </div>
+
+        <section aria-label="Outreach summary">
+          <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-4">
+            {metrics.map(({ label, value }) => (
+              <div key={label} className="rounded-xl border border-border/80 bg-surface px-3 py-2.5 sm:p-4">
+                <dt className="text-sm text-text-muted">{label}</dt>
+                <dd className="mt-1 text-2xl font-semibold tabular-nums text-heading">
+                  {contacts ? value.toLocaleString() : <span aria-label="Unavailable">—</span>}
+                </dd>
               </div>
+            ))}
+          </dl>
+        </section>
 
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  { label: "Outreach", value: contactList.length },
-                  { label: "Accepted", value: acceptedCount },
-                  { label: "Pending", value: pendingCount },
-                  { label: "Declined", value: rejectedCount },
-                ].map((m, i) => (
-                  <motion.div
-                    key={m.label}
-                    initial={{ opacity: 0, scale: 0.92 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.4, delay: 0.2 + i * 0.06, ease }}
-                    className="rounded-xl border border-border/80 bg-background/65 p-4"
-                  >
-                    <p className="text-xs font-medium uppercase tracking-wide text-text-subtle">{m.label}</p>
-                    <p className="mt-2 text-2xl font-semibold text-heading">{m.value}</p>
-                  </motion.div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </FadeUp>
-
-        {/* ── Search + Response Grid ── */}
-        <FadeUp index={2} className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Card className="border-border/80 bg-surface lg:col-span-2">
-            <CardHeader className="border-b border-border/70 pb-4">
-              <CardTitle className="flex items-center gap-2 text-heading">
-                <Search className="h-5 w-5 text-primary" />
-                Talent Search
-              </CardTitle>
-              <CardDescription>
-                Access AI-ranked candidates with semantic matching and verified interview history.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 pt-5">
-              <div className="rounded-xl border border-border/70 bg-highlight/70 p-4">
-                <div className="flex items-start gap-3">
-                  <div className="rounded-md border border-border/70 bg-surface p-2 text-primary">
-                    <Sparkles className="h-5 w-5" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <h3 className="text-sm font-semibold text-heading">Semantic search is live</h3>
-                    <p className="text-xs leading-relaxed text-text-muted">
-                      Search naturally, like &ldquo;React engineers with product and scaling experience,&rdquo; and surface stronger fits faster.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <Button asChild className="h-10 w-full">
-                <Link href="/recruiter/candidates">
-                  Open Candidate Search <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link href="/recruiter/openings">Job openings</Link>
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card className="border-border/80 bg-surface">
-            <CardHeader className="border-b border-border/70 pb-4">
-              <CardTitle className="flex items-center gap-2 text-heading">
-                <Clock3 className="h-5 w-5 text-primary" />
-                Response Snapshot
-              </CardTitle>
-              <CardDescription>Live summary of recent outreach responses.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 pt-5">
-              {[
-                { label: "Pending", value: pendingCount },
-                { label: "Accepted", value: acceptedCount },
-                { label: "Total", value: contactList.length },
-              ].map((r) => (
-                <div key={r.label} className="flex items-center justify-between rounded-lg border border-border/70 bg-highlight/70 px-3 py-2.5">
-                  <span className="text-sm text-text-muted">{r.label}</span>
-                  <span className="text-sm font-semibold text-heading">{r.value}</span>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </FadeUp>
-
-        {/* ── Recent Outreach ── */}
-        <FadeUp index={4}>
-          <Card className="border-border/80 bg-surface">
-            <CardHeader className="border-b border-border/70 pb-4">
-              <CardTitle className="flex items-center gap-2 text-heading">
-                <Users className="h-5 w-5 text-primary" />
+        <Card className="gap-4 border-border/80 bg-surface transition-none hover:translate-y-0 hover:shadow-[0_2px_14px_-10px_var(--shadow)]">
+          <CardHeader className="gap-1.5 border-b border-border/70 px-4 pb-4 sm:px-6">
+            <CardTitle>
+              <h2 ref={outreachHeading} tabIndex={-1} className="flex scroll-mt-20 items-center gap-2 text-heading">
+                <Users className="h-5 w-5 text-primary" aria-hidden="true" />
                 Recent Outreach
-              </CardTitle>
-              <CardDescription>Latest candidates contacted by your team.</CardDescription>
-            </CardHeader>
-            <CardContent className="pt-5">
-              {contactList.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/80 bg-highlight/60 py-10 text-center">
-                  <p className="text-sm font-medium text-heading">No outreach yet</p>
-                  <p className="mt-1 text-sm text-text-muted">
-                    Start a search and invite high-fit candidates to begin your pipeline.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {contactList.map((contact, i) => (
-                    <motion.div
-                      key={contact.id}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.35, delay: 0.3 + i * 0.04, ease }}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-highlight/65 px-4 py-3"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="truncate text-sm font-semibold text-heading">{contact.candidateName}</p>
-                        <p className="truncate text-xs text-text-muted">{contact.candidateTitle}</p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-text-subtle">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          {new Date(contact.contactedAt).toLocaleDateString()}
-                        </span>
-                        {getStatusBadge(contact.status)}
-                        {contact.emailState && (
-                          <span className="text-xs text-text-muted">
-                            {{
-                              queued: "Email queued",
-                              accepted: "Email accepted by provider",
-                              failed: "Email failed",
-                              cancelled: "Email cancelled",
-                            }[contact.emailState]}
-                          </span>
-                        )}
-                      </div>
-                    </motion.div>
-                  ))}
-                </div>
+              </h2>
+            </CardTitle>
+            <CardDescription>Invites you sent and their current status.</CardDescription>
+          </CardHeader>
+          <CardContent className="px-4 sm:px-6">
+            <div role="status" className="text-sm text-text-muted">
+              {loading && "Loading outreach…"}
+              {error && (contacts ? "Could not refresh outreach." : "Could not load outreach.")}
+              {!loading && !error && total > 0 && (
+                <p className="mb-3">Showing {range} of {total.toLocaleString()} invites</p>
               )}
-            </CardContent>
-          </Card>
-        </FadeUp>
+            </div>
+            {error && (
+              <Button variant="outline" size="sm" className="my-3" onClick={() => void refresh()}>
+                Retry outreach
+              </Button>
+            )}
+            {contacts?.length === 0 && (
+              <p className="rounded-xl border border-dashed border-border/80 bg-highlight/60 p-5 text-sm text-text-muted">
+                No outreach yet. Open Candidate Search to send your first invite.
+              </p>
+            )}
+            {visibleContacts.length > 0 && (
+              <ul role="list" className="space-y-2.5">
+                {visibleContacts.map((contact) => {
+                  const status = statusBadges[contact.status];
+                  return (
+                    <li key={contact.id} className="flex flex-col gap-2 rounded-xl border border-border/80 bg-highlight/65 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
+                        <p className="text-sm font-semibold text-heading">{contact.candidateName}</p>
+                        <p className="text-xs text-text-muted">{contact.candidateTitle}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                        <time dateTime={contact.contactedAt} className="inline-flex items-center gap-1.5">
+                          <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+                          {dateFormat.format(new Date(contact.contactedAt))}
+                        </time>
+                        <Badge variant="outline" className={status.className}>{status.label}</Badge>
+                        {contact.emailState && <span>{emailLabels[contact.emailState]}</span>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {pageCount > 1 && (
+              <nav aria-label="Outreach pages" className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => showPage(currentPage - 1)}>
+                  Previous
+                </Button>
+                <span className="text-sm text-text-muted">Page {currentPage} of {pageCount}</span>
+                <Button variant="outline" size="sm" disabled={currentPage >= pageCount} onClick={() => showPage(currentPage + 1)}>
+                  Next
+                </Button>
+              </nav>
+            )}
+          </CardContent>
+        </Card>
       </div>
-    </motion.main>
+    </main>
   );
 }

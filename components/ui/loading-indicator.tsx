@@ -22,7 +22,7 @@ export function LoadingIndicator({
     >
       <Loader2
         className={cn(
-          "loading-indicator animate-spin text-current",
+          "motion-safe:animate-spin text-current",
           size === "md" ? "h-5 w-5" : "h-4 w-4"
         )}
         aria-hidden="true"

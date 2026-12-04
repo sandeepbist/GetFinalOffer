@@ -72,10 +72,6 @@ test.describe('Recruiter Dashboard', () => {
         await expect(page.getByText('Recent Outreach', { exact: true })).toBeVisible();
     });
 
-    test('should display talent search option', async ({ page }) => {
-        await expect(page.getByText(/talent search/i)).toBeVisible();
-    });
-
     test('should navigate to candidate search', async ({ page }) => {
         const searchLink = page.getByRole('link', { name: /open candidate search/i });
         await expect(searchLink).toBeVisible();
@@ -95,6 +91,38 @@ test.describe('Recruiter Dashboard', () => {
         const themeToggle = page.getByRole('button', { name: /dark mode|light mode|switch to/i });
         await expect(themeToggle).toBeVisible();
     });
+});
+
+test('keeps recruiter actions available during outreach loading and pages the list', async ({ page }) => {
+    let releaseOutreach: () => void = () => {};
+    const delayedOutreach = new Promise<void>(resolve => { releaseOutreach = resolve; });
+    const contacts = Array.from({ length: 21 }, (_, index) => ({
+        id: `outreach-${index + 1}`,
+        candidateId: `candidate-${index + 1}`,
+        candidateName: `Fixture candidate ${index + 1}`,
+        candidateTitle: 'Platform Engineer',
+        contactedAt: '2026-01-01T00:00:00.000Z',
+        status: 'pending',
+    }));
+    await page.route('**/api/contacts?type=recruiter', async (route) => {
+        await delayedOutreach;
+        await route.fulfill({ json: contacts });
+    });
+
+    try {
+        await loginAs(page, 'recruiter');
+        await expect(page.getByRole('link', { name: 'Open Candidate Search' })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Loading outreach' })).toBeVisible();
+    } finally {
+        releaseOutreach();
+    }
+
+    await expect(page.getByText('Showing 1–20 of 21 invites')).toBeVisible();
+    await expect(page.getByText('Fixture candidate 21', { exact: true })).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'Outreach pages' }).getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByRole('heading', { name: 'Recent Outreach' })).toBeFocused();
+    await expect(page.getByText('Showing 21 of 21 invites')).toBeVisible();
+    await expect(page.getByText('Fixture candidate 21', { exact: true })).toBeVisible();
 });
 
 test.describe('Recruiter Candidate Search', () => {

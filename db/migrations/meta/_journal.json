@@ -78,6 +78,13 @@
       "when": 1788367314585,
       "tag": "20260902164154_smiling_spot",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1788367315000,
+      "tag": "20260902164155_version_hybrid_search",
+      "breakpoints": true
     }
   ]
 }

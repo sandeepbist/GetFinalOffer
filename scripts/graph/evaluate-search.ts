@@ -84,12 +84,8 @@ async function prepareReranker(): Promise<boolean> {
   const files = ["config.json", "tokenizer_config.json", "tokenizer.json", "onnx/model_quantized.onnx"];
   if (!files.every((name) => existsSync(resolve(cache, model, name)))) return false;
 
-  // The app disables local model loading. Give its loader a filesystem path
-  // for the model repository so cache misses cannot make HTTP requests.
-  env.remoteHost = cache;
-  env.remotePathTemplate = "{model}/";
-  const { getReranker } = await import("@/lib/reranker/cross-encoder");
-  return (await getReranker()) !== null;
+  const { warmCrossEncoder } = await import("@/lib/reranker/cross-encoder");
+  return warmCrossEncoder(cache);
 }
 
 async function runEvaluation(queries: GoldenQuery[], withGraph: boolean): Promise<void> {

@@ -45,3 +45,19 @@ export async function createResumeSignedUrl(
   }
   return data.signedUrl;
 }
+
+export function recruiterResumeDownloadUrl(candidateId: string, resumeUrl: string): string {
+  return getResumeStoragePath(resumeUrl) ? `/api/candidate/${encodeURIComponent(candidateId)}/resume` : "";
+}
+
+export async function downloadResume(resumeUrl: string): Promise<Blob | null> {
+  const path = getResumeStoragePath(resumeUrl);
+  if (!path) return null;
+
+  const { data, error } = await supabase.storage.from(RESUME_BUCKET).download(path);
+  if (error) {
+    console.warn("Failed to download resume:", error.message);
+    return null;
+  }
+  return data;
+}

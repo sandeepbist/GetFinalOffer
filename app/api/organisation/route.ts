@@ -7,6 +7,7 @@ import {
   gfoCandidatesTable,
 } from "@/db/schemas";
 import { getCurrentUserId } from "@/lib/auth/current-user";
+import { SemanticCache } from "@/lib/semantic-cache";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
 
 /**
@@ -36,14 +37,6 @@ export async function POST(req: NextRequest) {
     return ApiErrors.unauthorized();
   }
 
-  const [cand] = await db
-    .select()
-    .from(gfoCandidatesTable)
-    .where(eq(gfoCandidatesTable.userId, userId));
-  if (!cand) {
-    return ApiErrors.badRequest("Create your candidate profile before hiding organisations");
-  }
-
   const body = (await req.json()) as { hiddenOrganisationIds?: unknown };
   const rawIds = Array.isArray(body.hiddenOrganisationIds) ? body.hiddenOrganisationIds : null;
   if (!rawIds || rawIds.some((id) => typeof id !== "string")) {
@@ -62,18 +55,36 @@ export async function POST(req: NextRequest) {
     existingIds = rows.map((r) => r.id);
   }
 
-  await db
-    .delete(gfoCandidateHiddenOrganisationsTable)
-    .where(eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, userId));
+  const removed = await db.transaction(async (tx) => {
+    const [candidate] = await tx
+      .select({ id: gfoCandidatesTable.userId })
+      .from(gfoCandidatesTable)
+      .where(eq(gfoCandidatesTable.userId, userId))
+      .for("update");
+    if (!candidate) return null;
 
-  if (existingIds.length > 0) {
-    await db.insert(gfoCandidateHiddenOrganisationsTable).values(
-      existingIds.map((orgId) => ({
-        candidateUserId: userId,
-        organisationId: orgId,
-      })),
-    );
+    const previous = await tx
+      .delete(gfoCandidateHiddenOrganisationsTable)
+      .where(eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, userId))
+      .returning({ organisationId: gfoCandidateHiddenOrganisationsTable.organisationId });
+
+    if (existingIds.length > 0) {
+      await tx.insert(gfoCandidateHiddenOrganisationsTable).values(
+        existingIds.map((orgId) => ({
+          candidateUserId: userId,
+          organisationId: orgId,
+        })),
+      );
+    }
+
+    return previous.filter(({ organisationId }) => !existingIds.includes(organisationId));
+  });
+
+  if (!removed) {
+    return ApiErrors.badRequest("Create your candidate profile before hiding organisations");
   }
 
+  // Previous rankings may have omitted a candidate who becomes visible again.
+  await Promise.all(removed.map(({ organisationId }) => SemanticCache.invalidateOrganisation(organisationId)));
   return successResponse();
 }

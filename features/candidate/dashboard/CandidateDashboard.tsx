@@ -411,6 +411,11 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                       <p className="text-sm text-text-muted">
                         {invite.recruiterName} wants to connect
                       </p>
+                      {invite.status === "pending" && (
+                        <p className="text-sm text-text-muted">
+                          Accepting shares your email and resume with this recruiter.
+                        </p>
+                      )}
                       <p className="text-xs text-text-subtle mt-1">
                         {new Date(invite.contactedAt).toLocaleDateString()}
                       </p>
@@ -421,6 +426,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label="Decline invite"
                           className="text-text-muted hover:text-destructive hover:bg-destructive/10"
                           onClick={() =>
                             handleInviteResponse(invite.id, "rejected")

@@ -123,7 +123,7 @@ export function CandidateProfileModal({ candidate, open, onClose }: Props) {
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Mail className="h-3.5 w-3.5" />
-                  {profile.email || "Email not available"}
+                  {profile.email || "Email shared after invite acceptance"}
                 </span>
               </div>
             </div>
@@ -217,6 +217,11 @@ export function CandidateProfileModal({ candidate, open, onClose }: Props) {
         </div>
 
         <div className="flex justify-end gap-2 border-t border-border/75 bg-highlight px-6 py-4">
+          {profile.resumeUrl && (
+            <Button asChild variant="outline">
+              <a href={profile.resumeUrl}>Download resume</a>
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>

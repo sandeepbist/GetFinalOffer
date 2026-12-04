@@ -1,9 +1,7 @@
 import { NextRequest } from "next/server";
-import db from "@/db";
-import { gfoRecruitersTable } from "@/db/schemas";
-import { eq } from "drizzle-orm";
 import { searchLimiter, limitOrPassThrough } from "@/lib/limiter";
 import { searchCandidatesHybrid } from "@/features/recruiter/candidates-data-access";
+import { getRecruiterViewer } from "@/features/recruiter/candidate-access";
 import { getCurrentUserId } from "@/lib/auth/current-user";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
 import { candidateSearchSchema, parseSearchParams } from "@/features/common/api/validation";
@@ -42,22 +40,15 @@ async function searchCandidates(req: NextRequest) {
     const { search, minYears, page, pageSize, companyId: parsedCompanyId } = parsed;
     const companyId = parsedCompanyId ?? req.nextUrl.searchParams.get("company") ?? undefined;
 
-    const [recruiter] = await db
-      .select({ organisationId: gfoRecruitersTable.organisationId })
-      .from(gfoRecruitersTable)
-      .where(eq(gfoRecruitersTable.userId, userId));
-
-    if (!recruiter) {
+    const viewer = await getRecruiterViewer(userId);
+    if (!viewer) {
       return ApiErrors.forbidden("Recruiter access required");
     }
 
-    const result = await searchCandidatesHybrid(search, page, pageSize, {
-      minYears,
-      recruiterOrgId: recruiter.organisationId,
-      companyId,
-    }, { userId });
-
-    return successResponse(result);
+    const result = await searchCandidatesHybrid(search, page, pageSize, { minYears, companyId }, viewer);
+    const response = successResponse(result);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
 
   } catch (err) {
     console.error("Search Error:", err);

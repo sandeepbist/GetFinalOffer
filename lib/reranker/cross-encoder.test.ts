@@ -22,6 +22,21 @@ test("buildCandidatePassage extracts and formats core metadata cleanly", () => {
     assert.ok(passage.includes("Passionate engineer specialized"));
 });
 
+test("buildCandidatePassage excludes private match excerpts when bio is absent", () => {
+    const candidate: CandidateSummaryDTO = {
+        id: "c-1",
+        name: "Jane Doe",
+        title: "Engineer",
+        skills: [],
+        yearsExperience: 0,
+        location: "Remote",
+        companyCleared: null,
+        matchHighlight: "Private text from an indexed resume",
+    };
+
+    assert.equal(buildCandidatePassage(candidate), "Engineer");
+});
+
 test("crossEncoderRerank ranks relevant candidates above irrelevant candidates", async () => {
     const query = "Senior React developer with TypeScript";
 

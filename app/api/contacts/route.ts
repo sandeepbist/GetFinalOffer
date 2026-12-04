@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import db from "@/db";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { notifyCandidateInvite } from "@/lib/email";
@@ -10,10 +10,11 @@ import {
   gfoRecruitersTable,
   gfoPartnerOrganisationsTable,
 } from "@/features/recruiter/recruiter-schemas";
+import { gfoCandidatesTable } from "@/features/candidate/candidate-schemas";
 import {
-  gfoCandidatesTable,
-  gfoCandidateHiddenOrganisationsTable,
-} from "@/features/candidate/candidate-schemas";
+  candidateVisibleToOrganisation,
+  getRecruiterViewer,
+} from "@/features/recruiter/candidate-access";
 
 export async function POST(req: NextRequest) {
   let user;
@@ -42,7 +43,8 @@ export async function POST(req: NextRequest) {
       gfoPartnerOrganisationsTable,
       eq(gfoPartnerOrganisationsTable.id, gfoRecruitersTable.organisationId)
     )
-    .where(eq(gfoRecruitersTable.userId, user.id));
+    .innerJoin(gfoUserTable, eq(gfoUserTable.id, gfoRecruitersTable.userId))
+    .where(and(eq(gfoRecruitersTable.userId, user.id), eq(gfoUserTable.role, "recruiter")));
 
   if (!recruiter) {
     return NextResponse.json(
@@ -59,32 +61,14 @@ export async function POST(req: NextRequest) {
   const [candidate] = await db
     .select({ userId: gfoCandidatesTable.userId })
     .from(gfoCandidatesTable)
-    .where(eq(gfoCandidatesTable.userId, candidateUserId))
+    .where(and(
+      eq(gfoCandidatesTable.userId, candidateUserId),
+      candidateVisibleToOrganisation(recruiter.organisationId),
+    ))
     .limit(1);
 
   if (!candidate) {
     return NextResponse.json({ success: false, error: "Candidate not found" }, { status: 404 });
-  }
-
-  // Stealth setting enforcement: a candidate who hid the recruiter's
-  // organisation must be unreachable here too, not just in search. Return
-  // the same 404 so the API cannot be used to confirm they exist.
-  {
-    const [hidden] = await db
-      .select({ id: gfoCandidateHiddenOrganisationsTable.id })
-      .from(gfoCandidateHiddenOrganisationsTable)
-      .where(
-        and(
-          eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, candidateUserId),
-          eq(
-            gfoCandidateHiddenOrganisationsTable.organisationId,
-            recruiter.organisationId
-          )
-        )
-      );
-    if (hidden) {
-      return NextResponse.json({ success: false, error: "Candidate not found" }, { status: 404 });
-    }
   }
 
   const [existing] = await db
@@ -155,12 +139,24 @@ export async function GET() {
   const userId = user.id;
 
   if (role === "recruiter") {
+    const viewer = await getRecruiterViewer(userId);
+    if (!viewer) {
+      return NextResponse.json({ error: "Recruiter access required" }, { status: 403 });
+    }
+    const visibleCandidateIds = db
+      .select({ id: gfoCandidatesTable.userId })
+      .from(gfoCandidatesTable)
+      .where(candidateVisibleToOrganisation(viewer.organisationId));
     const contacts = await db.query.gfoContactsTable.findMany({
-      where: eq(gfoContactsTable.recruiterUserId, userId),
+      where: and(
+        eq(gfoContactsTable.recruiterUserId, userId),
+        inArray(gfoContactsTable.candidateUserId, visibleCandidateIds),
+      ),
       orderBy: [desc(gfoContactsTable.createdAt)],
       with: {
         candidate: {
-          with: { user: true },
+          columns: { professionalTitle: true },
+          with: { user: { columns: { name: true } } },
         },
         details: true,
       },
@@ -175,7 +171,7 @@ export async function GET() {
       contactedAt: c.contactedAt.toISOString(),
     }));
 
-    return NextResponse.json(dto);
+    return NextResponse.json(dto, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   if (role === "candidate") {
@@ -210,6 +206,9 @@ export async function PATCH(req: NextRequest) {
     user = await getCurrentUser();
   } catch {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+  if (user.role !== "candidate") {
+    return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
   }
 
   const { contactId, status } = (await req.json()) as {

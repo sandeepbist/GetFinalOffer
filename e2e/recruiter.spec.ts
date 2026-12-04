@@ -171,8 +171,9 @@ test.describe('Recruiter Candidate Search', () => {
         await page.goto('/recruiter/candidates');
         await page.waitForLoadState('domcontentloaded');
 
-        await expect(page.getByText(/Recruiter access required/i)).toBeVisible();
-        await expect(page.getByText(/profile is missing/i)).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Recruiter access required' })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: /Recruiter access required/i }))
+            .toContainText(/profile is missing/i);
     });
 
     test('should open profile modal without calling candidate detail endpoint again', async ({ page }) => {

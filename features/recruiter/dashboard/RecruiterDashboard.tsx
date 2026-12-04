@@ -217,6 +217,9 @@ export default function RecruiterDashboard({ user }: { user: TUserAuth }) {
                   Open Candidate Search <ArrowRight className="ml-2 h-4 w-4" />
                 </Link>
               </Button>
+              <Button asChild variant="outline">
+                <Link href="/recruiter/openings">Job openings</Link>
+              </Button>
             </CardContent>
           </Card>
 

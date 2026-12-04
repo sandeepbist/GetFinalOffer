@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
 import { gfoUserTable } from "../auth/auth-schemas";
@@ -128,3 +128,26 @@ export const gfoContactDetailsRelations = relations(gfoContactDetailsTable, ({ o
     references: [gfoContactsTable.id],
   }),
 }));
+
+export const gfoJobOpeningsTable = pgTable("gfo_job_openings", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  organisationId: text("organisation_id").notNull()
+    .references(() => gfoPartnerOrganisationsTable.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  requirements: text("requirements").default("").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [index("gfo_job_openings_org_idx").on(table.organisationId, table.createdAt)]);
+
+
+export const gfoOpeningShortlistTable = pgTable("gfo_opening_shortlist", {
+  openingId: text("opening_id").notNull()
+    .references(() => gfoJobOpeningsTable.id, { onDelete: "cascade" }),
+  candidateId: text("candidate_id").notNull()
+    .references(() => gfoCandidatesTable.userId, { onDelete: "cascade" }),
+  assigneeId: text("assignee_id").references(() => gfoRecruitersTable.userId, { onDelete: "set null" }),
+  status: text("status", { enum: ["shortlisted", "contacted", "interviewing", "closed"] }).default("shortlisted").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.openingId, table.candidateId] }),
+  index("gfo_opening_shortlist_candidate_idx").on(table.candidateId),
+]);

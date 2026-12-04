@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Card, CardContent } from "@/components/ui/card";
@@ -224,7 +225,10 @@ export function CandidateProfileModal({ candidate, open, onClose }: Props) {
             {profile.preferences.availability !== "unspecified" && <p>{availabilityOptions[profile.preferences.availability]}</p>}
           </div>
         )}
-        <div className="flex justify-end gap-2 border-t border-border/75 bg-highlight px-6 py-4">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border/75 bg-highlight px-6 py-4">
+          <Button asChild variant="outline">
+            <Link href={`/recruiter/openings?candidate=${encodeURIComponent(candidate.id)}`}>Add to shortlist</Link>
+          </Button>
           {profile.resumeUrl && (
             <Button asChild variant="outline">
               <a href={profile.resumeUrl}>Download resume</a>

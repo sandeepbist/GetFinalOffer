@@ -113,6 +113,13 @@
       "when": 1796417830933,
       "tag": "20261204205710_reliable_recruiter_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796418089719,
+      "tag": "20261204210129_job_opening_shortlists",
+      "breakpoints": true
     }
   ]
 }

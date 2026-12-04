@@ -7,7 +7,7 @@ import {
     gfoCandidateInterviewProgressTable,
     gfoCompaniesTable,
 } from "@/db/schemas";
-import { eq, and, gte, desc, inArray } from "drizzle-orm";
+import { eq, and, asc, count, gte, desc, exists, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { generateEmbedding } from "@/lib/ai";
 import { supabase } from "@/lib/supabase";
@@ -28,6 +28,7 @@ import { crossEncoderRerank } from "@/lib/reranker/cross-encoder";
 import {
     candidateVisibleToOrganisation,
     getVisibleCandidateContactDetails,
+    recruiterMembershipExists,
     type RecruiterViewer,
 } from "./candidate-access";
 import type {
@@ -52,19 +53,19 @@ function paginateResults<T>(items: T[], page: number, pageSize: number): T[] {
 async function toSearchResponse(
     candidates: CandidateSummaryDTO[],
     viewer: RecruiterViewer,
-    page: number,
-    pageSize: number,
     graphTelemetry: GraphMetricEnvelope,
+    pageWindow: { page: number; pageSize: number } | { total: number },
 ): Promise<SearchResult> {
     // Read current visibility and consent before counting or releasing fields.
     const contacts = await getVisibleCandidateContactDetails(viewer, candidates.map(({ id }) => id));
     const byId = new Map(contacts.map((contact) => [contact.id, contact]));
     const visible = candidates.filter(({ id }) => byId.has(id));
+    const selected = "total" in pageWindow ? visible : paginateResults(visible, pageWindow.page, pageWindow.pageSize);
 
     return {
-        total: visible.length,
+        total: "total" in pageWindow ? pageWindow.total : visible.length,
         graphTelemetry,
-        data: paginateResults(visible, page, pageSize).map((candidate) => {
+        data: selected.map((candidate) => {
             const contact = byId.get(candidate.id);
             const email = contact?.email || undefined;
             const resumeUrl = recruiterResumeDownloadUrl(candidate.id, contact?.resumeUrl ?? "") || undefined;
@@ -83,13 +84,24 @@ async function toSearchResponse(
     };
 }
 
-async function hydrateCachedRanks(
+async function getCachedResults(
     ranks: CachedCandidateRank[],
     filters: CandidateSearchFilters,
-): Promise<CandidateSummaryDTO[]> {
-    const hydrated = await hydrateCandidates(ranks.map(({ id }) => id), filters);
+    viewer: RecruiterViewer,
+    page: number,
+    pageSize: number,
+    graphTelemetry: GraphMetricEnvelope,
+): Promise<SearchResult> {
+    const ids = dedupeIds(ranks.map(({ id }) => id));
+    if (ids.length === 0) return { data: [], total: 0, graphTelemetry };
+    const eligibleRows = await db.select({ id: gfoCandidatesTable.userId }).from(gfoCandidatesTable)
+        .where(and(inArray(gfoCandidatesTable.userId, ids), searchEligibility(filters), recruiterMembershipExists(viewer)));
+    const eligibleIds = new Set(eligibleRows.map(({ id }) => id));
+    const ordered = ids.filter((id) => eligibleIds.has(id));
+    const hydrated = await hydrateCandidates(paginateResults(ordered, page, pageSize), filters);
     const byId = new Map(ranks.map((rank) => [rank.id, rank]));
-    return hydrated.data.map((candidate) => ({ ...candidate, ...byId.get(candidate.id) }));
+    const candidates = hydrated.data.map((candidate) => ({ ...candidate, ...byId.get(candidate.id) }));
+    return toSearchResponse(candidates, viewer, graphTelemetry, { total: ordered.length });
 }
 
 function dedupeIds(ids: string[]): string[] {
@@ -142,15 +154,20 @@ export async function searchCandidatesHybrid(
     pageSize: number,
     searchFilters: Omit<CandidateSearchFilters, "recruiterOrgId">,
     viewer: RecruiterViewer,
+    scheduleMetrics: (record: () => Promise<void>) => void | Promise<void> = (record) => record(),
 ): Promise<SearchResult> {
     const filters = { ...searchFilters, recruiterOrgId: viewer.organisationId };
+
+    if (!query.trim()) {
+        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetricDefaults()));
+        return getBrowseResults(filters, viewer, page, pageSize);
+    }
 
     const cached = await SemanticCache.findExact(query, filters);
     if (cached) {
         const metrics = graphMetricDefaults();
-        await safeRecordGraphMetrics(metrics);
-        const candidates = await hydrateCachedRanks(cached, filters);
-        return toSearchResponse(candidates, viewer, page, pageSize, metrics);
+        await scheduleMetrics(() => safeRecordGraphMetrics(metrics));
+        return getCachedResults(cached, filters, viewer, page, pageSize, metrics);
     }
 
     const graphDecision = decideGraphExecution(query, viewer.userId);
@@ -230,19 +247,12 @@ export async function searchCandidatesHybrid(
                     SemanticCache.set(query, filters, hydratedLive.data).catch(console.error);
                 }
 
-                await safeRecordGraphMetrics(graphMetrics);
-                return toSearchResponse(hydratedLive.data, viewer, page, pageSize, graphMetrics);
+                await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+                return toSearchResponse(hydratedLive.data, viewer, graphMetrics, { page, pageSize });
             }
         }
     } catch (e) {
         console.warn("Live Search Failed", e);
-    }
-
-    if (!query.trim()) {
-        const metrics = graphMetricDefaults();
-        await safeRecordGraphMetrics(metrics);
-        const browse = await getBrowseResults(filters);
-        return toSearchResponse(browse.data, viewer, page, pageSize, metrics);
     }
 
     try {
@@ -255,9 +265,8 @@ export async function searchCandidatesHybrid(
 
         const semanticCached = await SemanticCache.findSemantic(queryVector, filters);
         if (semanticCached) {
-            await safeRecordGraphMetrics(graphMetrics);
-            const candidates = await hydrateCachedRanks(semanticCached, filters);
-            return toSearchResponse(candidates, viewer, page, pageSize, graphMetrics);
+            await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+            return getCachedResults(semanticCached, filters, viewer, page, pageSize, graphMetrics);
         }
 
         const runSearch = async (threshold: number, forceVectorOnly = false) => {
@@ -339,30 +348,48 @@ export async function searchCandidatesHybrid(
         }
 
         graphMetrics.blendVariant = pageCandidates[0]?.blendVariant;
-        await safeRecordGraphMetrics(graphMetrics);
+        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
 
-        return toSearchResponse(hydratedMatches.data, viewer, page, pageSize, graphMetrics);
+        return toSearchResponse(hydratedMatches.data, viewer, graphMetrics, { page, pageSize });
 
     } catch (error) {
         graphMetrics.graphFallbackUsed = true;
-        await safeRecordGraphMetrics(graphMetrics);
+        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
         throw error;
     }
 }
 
 async function getBrowseResults(
-    filters: CandidateSearchFilters
+    filters: CandidateSearchFilters,
+    viewer: RecruiterViewer,
+    page: number,
+    pageSize: number,
 ): Promise<SearchResult> {
-    const rows = await db
-        .select({ id: gfoCandidatesTable.userId })
-        .from(gfoCandidatesTable)
-        .where(and(
-            gte(gfoCandidatesTable.yearsExperience, filters.minYears),
-            candidateVisibleToOrganisation(filters.recruiterOrgId),
-        ))
-        .orderBy(desc(gfoCandidatesTable.createdAt));
+    const eligibility = and(searchEligibility(filters), recruiterMembershipExists(viewer));
+    const [rows, [size]] = await Promise.all([
+        db.select({ id: gfoCandidatesTable.userId }).from(gfoCandidatesTable)
+            .where(eligibility)
+            .orderBy(desc(gfoCandidatesTable.createdAt), asc(gfoCandidatesTable.userId))
+            .limit(pageSize).offset((page - 1) * pageSize),
+        db.select({ total: count() }).from(gfoCandidatesTable).where(eligibility),
+    ]);
+    const hydrated = await hydrateCandidates(rows.map(({ id }) => id), filters);
+    return toSearchResponse(hydrated.data, viewer, graphMetricDefaults(), { total: size.total });
+}
 
-    return hydrateCandidates(rows.map(({ id }) => id), filters);
+function searchEligibility(filters: CandidateSearchFilters) {
+    return and(
+        gte(gfoCandidatesTable.yearsExperience, filters.minYears),
+        candidateVisibleToOrganisation(filters.recruiterOrgId),
+        filters.companyId ? exists(
+            db.select({ id: gfoCandidateInterviewProgressTable.id })
+                .from(gfoCandidateInterviewProgressTable)
+                .where(and(
+                    eq(gfoCandidateInterviewProgressTable.candidateUserId, gfoCandidatesTable.userId),
+                    eq(gfoCandidateInterviewProgressTable.companyId, filters.companyId),
+                )),
+        ) : undefined,
+    );
 }
 
 async function hydrateCandidates(
@@ -388,8 +415,7 @@ async function hydrateCandidates(
         .innerJoin(gfoCandidatesTable, eq(gfoCandidatesTable.userId, gfoUserTable.id))
         .where(and(
             inArray(gfoCandidatesTable.userId, candidateIds),
-            gte(gfoCandidatesTable.yearsExperience, filters.minYears),
-            candidateVisibleToOrganisation(filters.recruiterOrgId),
+            searchEligibility(filters),
         ));
 
     const userIds = rows.map((r) => r.id);
@@ -397,43 +423,44 @@ async function hydrateCandidates(
     const interviewMap: Record<string, CandidateInterviewPreviewDTO[]> = {};
 
     if (userIds.length > 0) {
-        const skillsRows = await db
-            .select({
-                userId: gfoCandidateSkillsTable.candidateUserId,
-                name: gfoSkillsLibraryTable.name,
-            })
-            .from(gfoCandidateSkillsTable)
-            .innerJoin(
-                gfoSkillsLibraryTable,
-                eq(gfoSkillsLibraryTable.id, gfoCandidateSkillsTable.skillId)
-            )
-            .where(inArray(gfoCandidateSkillsTable.candidateUserId, userIds));
+        const [skillsRows, interviewRows] = await Promise.all([
+            db
+                .select({
+                    userId: gfoCandidateSkillsTable.candidateUserId,
+                    name: gfoSkillsLibraryTable.name,
+                })
+                .from(gfoCandidateSkillsTable)
+                .innerJoin(
+                    gfoSkillsLibraryTable,
+                    eq(gfoSkillsLibraryTable.id, gfoCandidateSkillsTable.skillId)
+                )
+                .where(inArray(gfoCandidateSkillsTable.candidateUserId, userIds)),
+            db
+                .select({
+                    id: gfoCandidateInterviewProgressTable.id,
+                    userId: gfoCandidateInterviewProgressTable.candidateUserId,
+                    companyId: gfoCandidateInterviewProgressTable.companyId,
+                    companyName: gfoCompaniesTable.name,
+                    position: gfoCandidateInterviewProgressTable.position,
+                    roundsCleared: gfoCandidateInterviewProgressTable.roundsCleared,
+                    totalRounds: gfoCandidateInterviewProgressTable.totalRounds,
+                    status: gfoCandidateInterviewProgressTable.status,
+                    verificationStatus: gfoCandidateInterviewProgressTable.verificationStatus,
+                    dateCleared: gfoCandidateInterviewProgressTable.dateCleared,
+                })
+                .from(gfoCandidateInterviewProgressTable)
+                .innerJoin(
+                    gfoCompaniesTable,
+                    eq(gfoCompaniesTable.id, gfoCandidateInterviewProgressTable.companyId)
+                )
+                .where(inArray(gfoCandidateInterviewProgressTable.candidateUserId, userIds))
+                .orderBy(desc(gfoCandidateInterviewProgressTable.dateCleared)),
+        ]);
 
         skillsRows.forEach((s) => {
             if (!skillsMap[s.userId]) skillsMap[s.userId] = [];
             skillsMap[s.userId].push(s.name);
         });
-
-        const interviewRows = await db
-            .select({
-                id: gfoCandidateInterviewProgressTable.id,
-                userId: gfoCandidateInterviewProgressTable.candidateUserId,
-                companyId: gfoCandidateInterviewProgressTable.companyId,
-                companyName: gfoCompaniesTable.name,
-                position: gfoCandidateInterviewProgressTable.position,
-                roundsCleared: gfoCandidateInterviewProgressTable.roundsCleared,
-                totalRounds: gfoCandidateInterviewProgressTable.totalRounds,
-                status: gfoCandidateInterviewProgressTable.status,
-                verificationStatus: gfoCandidateInterviewProgressTable.verificationStatus,
-                dateCleared: gfoCandidateInterviewProgressTable.dateCleared,
-            })
-            .from(gfoCandidateInterviewProgressTable)
-            .innerJoin(
-                gfoCompaniesTable,
-                eq(gfoCompaniesTable.id, gfoCandidateInterviewProgressTable.companyId)
-            )
-            .where(inArray(gfoCandidateInterviewProgressTable.candidateUserId, userIds))
-            .orderBy(desc(gfoCandidateInterviewProgressTable.dateCleared));
 
         interviewRows.forEach((row) => {
             if (!interviewMap[row.userId]) interviewMap[row.userId] = [];
@@ -453,7 +480,7 @@ async function hydrateCandidates(
         });
     }
 
-    let results: CandidateSummaryDTO[] = rows.map((r) => ({
+    const results: CandidateSummaryDTO[] = rows.map((r) => ({
         id: r.id,
         name: r.name,
         image: r.image,
@@ -481,14 +508,6 @@ async function hydrateCandidates(
             interviewProgress: interviewMap[r.id] || [],
         },
     }));
-
-    if (filters.companyId) {
-        results = results.filter((candidate) =>
-            (candidate.profilePreview?.interviewProgress || []).some(
-                (progress) => progress.companyId === filters.companyId
-            )
-        );
-    }
 
     if (Object.keys(matchScores).length > 0) {
         results.sort((a, b) => (matchScores[b.id] || 0) - (matchScores[a.id] || 0));

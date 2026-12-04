@@ -9,7 +9,7 @@ export default async function RecruiterCandidatesPage() {
     redirect("/auth");
   }
 
-  const role = (session.user as { role?: string }).role;
+  const role = "role" in session.user ? session.user.role : undefined;
   if (role !== "recruiter") {
     // Candidates never see the search UI at all; the API re-checks the
     // recruiter row on every request — this only avoids rendering a page
@@ -20,7 +20,7 @@ export default async function RecruiterCandidatesPage() {
   return (
     <main className="min-h-screen pt-4">
       <div>
-        <CandidateSearch />
+        <CandidateSearch key={session.user.id} userId={session.user.id} />
       </div>
     </main>
   );

@@ -20,6 +20,12 @@ test("discovery pause and invite blocking apply to recruiter workflows", async (
     })).toBeOK();
 
     await expect(await recruiter.post("/api/auth/sign-in/email", { data: RECRUITER_CREDENTIALS })).toBeOK();
+    const browsePath = "/api/recruiter/candidates?pageSize=1";
+    const browse = await recruiter.get(browsePath);
+    await expect(browse).toBeOK();
+    const visible = (await browse.json()).data;
+    expect(visible.data).toEqual([expect.objectContaining({ id: candidateId, profilePreview: expect.objectContaining({ email: "" }) })]);
+
     const opening = await recruiter.post("/api/recruiter/openings", {
       data: { title: "Platform Engineer", requirements: "Own PostgreSQL operations" },
     });
@@ -60,6 +66,11 @@ test("discovery pause and invite blocking apply to recruiter workflows", async (
     })).toBeOK();
     expect((await recruiter.get(profilePath)).status()).toBe(404);
     expect((await (await recruiter.get(shortlistPath)).json()).data.entries).toEqual([]);
+    const paused = await recruiter.get(browsePath);
+    await expect(paused).toBeOK();
+    const results = (await paused.json()).data;
+    expect(results.total).toBe(visible.total - 1);
+    expect(results.data.map(({ id }: { id: string }) => id)).not.toContain(candidateId);
   } finally {
     await Promise.all([candidate.dispose(), recruiter.dispose()]);
   }

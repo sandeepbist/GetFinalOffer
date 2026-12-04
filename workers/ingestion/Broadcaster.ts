@@ -1,5 +1,5 @@
 import { Worker, type ConnectionOptions } from "bullmq";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import db from "@/db";
 import {
     gfoCandidateResumeVersionsTable as resumes,
@@ -11,6 +11,7 @@ import { resumeAttemptCondition, resumePath, type ResumeAttempt } from "@/featur
 import { redis } from "@/lib/redis";
 import { graphSyncQueue, INGESTION_QUEUE_C } from "@/lib/queue";
 import { SemanticCache } from "@/lib/semantic-cache";
+import { recordGraphOperationalMetric } from "@/lib/graph/metrics";
 import { normalizeSkill, toGraphSkillKey } from "@/lib/graph/normalize-skill";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
 import { RESUME_EVIDENCE_TYPE, type ExtractedSkill, type VectorizerOutput } from "./ingestion-dto";
@@ -88,9 +89,18 @@ export async function syncResumeSearch(payload: SearchPublication) {
     await graphSyncQueue.add("sync-candidate-graph", { userId, reason: "resume_ingestion" }, { jobId });
     await SemanticCache.invalidateCandidate(userId);
     if ("versionId" in payload) {
-        await db.update(resumes).set({ searchSyncedAt: new Date() }).where(
-            and(resumeAttemptCondition(payload), eq(resumes.status, "ready"), eq(resumes.skillRevision, synced.skillRevision)),
-        );
+        const searchableAt = new Date();
+        const [version] = await db.update(resumes).set({ searchSyncedAt: searchableAt }).where(and(
+            resumeAttemptCondition(payload), eq(resumes.status, "ready"),
+            eq(resumes.skillRevision, synced.skillRevision), isNull(resumes.searchSyncedAt),
+        )).returning({ uploadCompletedAt: resumes.uploadCompletedAt });
+        if (synced.skillRevision === 0 && version?.uploadCompletedAt) {
+            const elapsed = Math.max(0, searchableAt.getTime() - version.uploadCompletedAt.getTime());
+            await Promise.all([
+                recordGraphOperationalMetric("resume_upload_to_searchable_count"),
+                recordGraphOperationalMetric("resume_upload_to_searchable_ms_sum", elapsed),
+            ]).catch(() => console.warn("Could not record resume search latency"));
+        }
     }
 }
 

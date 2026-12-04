@@ -119,6 +119,13 @@ pnpm db:migrate
 2. Set `RESEND_API_KEY` and `EMAIL_FROM` on the worker. Send a fixture invite in staging and check the provider acceptance status in the recruiter dashboard.
 3. Report the fixture invite from the candidate dashboard and verify that it appears in the reviewer dashboard. Block the sender and verify that access to the candidate's email and resume is revoked.
 
+### Workflow alerts
+
+1. Apply the workflow metrics migration before deploying the app and worker.
+2. Set `PAGERDUTY_ROUTING_KEY` on the worker and point the web app and worker to the same Redis instance.
+3. In staging, simulate candidate search returning server errors. Expect one page when the worker sees at least three failures and the failure rate reaches 20% across the last ten minute buckets. The worker suppresses repeat pages for 30 minutes.
+4. Review the workflow request and latency metrics for signup and search. Check `resume_upload_to_searchable_count` and `resume_upload_to_searchable_ms_sum` after an upload. Check `invite_email_accepted_count`, `invite_email_retry_count`, `invite_email_failed_count`, and `invite_email_cancelled_count` after exercising outreach. Accepted means the email provider has taken the message.
+
 ### Candidate data and deletion
 
 1. Apply the account deletion migration and deploy the deletion worker before enabling the account controls.

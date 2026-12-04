@@ -20,3 +20,9 @@ export const redis =
   });
 
 if (process.env.NODE_ENV !== "production") globalForRedis.redis = redis;
+
+export const telemetryRedis = redis.duplicate({
+  lazyConnect: true,
+  commandTimeout: 1500,
+  maxRetriesPerRequest: 0,
+});

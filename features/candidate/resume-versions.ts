@@ -43,7 +43,7 @@ export async function completeResumeVersion(userId: string, id: string) {
     await tx.update(resumes).set({ status: "superseded" }).where(and(
       owned, lt(resumes.version, version.version), inArray(resumes.status, ["uploading", "queued", "processing", "failed"]),
     ));
-    const [queued] = await tx.update(resumes).set({ status: "queued" }).where(match).returning();
+    const [queued] = await tx.update(resumes).set({ status: "queued", uploadCompletedAt: new Date() }).where(match).returning();
     return queued;
   });
 }

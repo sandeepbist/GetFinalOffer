@@ -1,0 +1,1 @@
+ALTER TABLE "gfo_candidate_resume_versions" ADD COLUMN "upload_completed_at" timestamp;

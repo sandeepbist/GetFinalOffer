@@ -123,14 +123,14 @@ export function deliverInviteEmail(
     if (!visible || row.status !== "pending" || row.blockedAt || row.recruiterRole !== "recruiter" ||
         row.organisationId !== row.originalOrganisationId) {
       await update({ emailState: "cancelled", nextEmailAttemptAt: null });
-      return;
+      return "cancelled";
     }
 
     const now = Date.now();
     const maxAge = 20 * 60 * 60_000;
     if (now - row.createdAt.getTime() >= maxAge) {
       await update({ emailState: "failed", nextEmailAttemptAt: null });
-      return;
+      return "failed";
     }
 
     const emailAttempts = row.attempts + 1;
@@ -144,8 +144,9 @@ export function deliverInviteEmail(
         emailState: exhausted ? "failed" : "queued",
         nextEmailAttemptAt: exhausted ? null : new Date(now + 60_000 * 2 ** (emailAttempts - 1)),
       });
-      return;
+      return exhausted ? "failed" : "retry";
     }
     await update({ emailAttempts, emailState: "accepted", emailProviderId, nextEmailAttemptAt: null });
+    return "accepted";
   });
 }

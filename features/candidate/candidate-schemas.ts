@@ -155,6 +155,7 @@ export const gfoCandidateResumeVersionsTable = pgTable("gfo_candidate_resume_ver
   status: resumeStatusEnum("status").notNull().default("uploading"),
   attempt: integer("attempt").notNull().default(1),
   extractedSkills: jsonb("extracted_skills").$type<ExtractedSkill[]>(),
+  uploadCompletedAt: timestamp("upload_completed_at"),
   searchSyncedAt: timestamp("search_synced_at"),
   skillRevision: integer("skill_revision").default(0).notNull(),
 }, (table) => [

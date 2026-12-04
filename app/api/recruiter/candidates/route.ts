@@ -7,10 +7,15 @@ import { searchCandidatesHybrid } from "@/features/recruiter/candidates-data-acc
 import { getCurrentUserId } from "@/lib/auth/current-user";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
 import { candidateSearchSchema, parseSearchParams } from "@/features/common/api/validation";
+import { measureWorkflowRequest } from "@/lib/observability/workflow-metrics";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  return measureWorkflowRequest("candidate_search", () => searchCandidates(req));
+}
+
+async function searchCandidates(req: NextRequest) {
   let userId: string;
   try {
     userId = await getCurrentUserId();

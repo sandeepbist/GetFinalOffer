@@ -3,6 +3,7 @@ import "dotenv/config";
 import { extractorWorker } from "./ingestion/extractor";
 import { vectorizerWorker } from "./ingestion/vectorizer";
 import { broadcasterWorker } from "./ingestion/Broadcaster";
+import { checkResumeQueueAge, closeResumeQueueMonitoring } from "./ingestion/queue-alerts";
 import { profileSyncProcessor } from "./profile-sync-worker";
 import { graphSyncWorker } from "./graph-sync-worker";
 import { flushGraphMetricsProcessor } from "./graph-metrics-flush-worker";
@@ -11,6 +12,7 @@ import { rankGraphProposalsProcessor } from "./graph-proposal-ranker";
 import { runAnalyticsWorker, stopAnalyticsWorker } from "./analytics-worker";
 import { runRetentionProcessor } from "./retention-worker";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
+import { recordGraphOperationalMetric } from "@/lib/graph/metrics";
 
 const SYNC_INTERVAL_MS = 10 * 60 * 1000;
 const GRAPH_METRIC_FLUSH_INTERVAL_MS = 60 * 1000;
@@ -28,6 +30,12 @@ console.log("[Workers] Starting ingestion, graph, and analytics pipelines...");
 extractorWorker.on("failed", (job, err) => console.error(`[Extractor] Failed ${job?.id}`, err));
 vectorizerWorker.on("failed", (job, err) => console.error(`[Vectorizer] Failed ${job?.id}`, err));
 broadcasterWorker.on("failed", (job, err) => console.error(`[Broadcaster] Failed ${job?.id}`, err));
+broadcasterWorker.on("completed", (job) => {
+  Promise.all([
+    recordGraphOperationalMetric("resume_ingestion_completed_count"),
+    recordGraphOperationalMetric("resume_ingestion_latency_ms_sum", Date.now() - job.timestamp),
+  ]).catch((err: unknown) => console.error("[Ingestion] Metrics write failed:", err));
+});
 graphSyncWorker.on("failed", (job, err) => console.error(`[GraphSync] Failed ${job?.id}`, err));
 graphSyncWorker.on("completed", (job, result) => {
   if (result) {
@@ -69,6 +77,14 @@ async function runGraphAlerts() {
   }
 }
 
+async function runResumeQueueAlerts() {
+  try {
+    await checkResumeQueueAge();
+  } catch (err) {
+    console.error("[Ingestion] Queue age check failed:", err);
+  }
+}
+
 async function runGraphProposalRanking() {
   try {
     const result = await rankGraphProposalsProcessor();
@@ -91,6 +107,7 @@ async function runRetention() {
 runBatchSync();
 runGraphMetricFlush();
 runGraphAlerts();
+runResumeQueueAlerts();
 runGraphProposalRanking();
 runRetention();
 
@@ -98,6 +115,7 @@ const timers: NodeJS.Timeout[] = [
   setInterval(runBatchSync, SYNC_INTERVAL_MS),
   setInterval(runGraphMetricFlush, GRAPH_METRIC_FLUSH_INTERVAL_MS),
   setInterval(runGraphAlerts, GRAPH_ALERT_INTERVAL_MS),
+  setInterval(runResumeQueueAlerts, GRAPH_ALERT_INTERVAL_MS),
   setInterval(runGraphProposalRanking, GRAPH_PROPOSAL_RANK_INTERVAL_MS),
   // Daily is plenty for a retention job; it also runs once at boot.
   setInterval(runRetention, RETENTION_INTERVAL_MS),
@@ -120,7 +138,7 @@ async function shutdown(signal: string) {
   // timeout below bounds the wait so a stuck job cannot block the exit.
   const workers = [extractorWorker, vectorizerWorker, broadcasterWorker, graphSyncWorker];
   const closed = Promise.allSettled(
-    workers.map((worker) => worker.close())
+    [...workers.map((worker) => worker.close()), closeResumeQueueMonitoring()]
   );
 
   const timeout = new Promise((resolve) => setTimeout(resolve, SHUTDOWN_TIMEOUT_MS));

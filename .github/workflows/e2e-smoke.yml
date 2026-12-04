@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 35
     env:
       CI: true
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
 
     steps:
       - name: Checkout
@@ -32,7 +31,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies
@@ -86,15 +85,8 @@ jobs:
 
     env:
       CI: true
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/getoffer_e2e
-      REDIS_URL: redis://localhost:6379
-      # Better-auth needs a secret and URL even in tests.
-      BETTER_AUTH_SECRET: e2e-test-secret-not-for-production
-      BETTER_AUTH_URL: http://localhost:3000
-      # Graph and caches degrade gracefully when unconfigured.
-      GRAPH_SEARCH_MODE: "off"
-      OPENAI_API_KEY: stub-not-used-graph-off
+      E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/getoffer_e2e
+      E2E_REDIS_URL: redis://127.0.0.1:6379
 
     steps:
       - name: Checkout
@@ -108,7 +100,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies

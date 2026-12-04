@@ -1,14 +1,6 @@
-import { AutoTokenizer, AutoModelForSequenceClassification, env } from "@xenova/transformers";
 import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
 
 // Configure Transformers.js for serverless / edge runtime
-env.allowLocalModels = false;
-env.useBrowserCache = false;
-if (process.env.VERCEL || process.env.NODE_ENV === "production") {
-    // Vercel serverless functions have write access only in /tmp
-    env.cacheDir = "/tmp/.transformers_cache";
-}
-
 // ms-marco MiniLM L-6: same sigmoid-scored relevance contract as the
 // original TinyBERT L-2 but 6 layers deep (~22M params vs ~4M) — materially
 // better ranking on the ms-marco benchmark family while staying small
@@ -24,6 +16,13 @@ let rerankerPromise: Promise<RerankerInstance | null> | null = null;
 
 async function initReranker(): Promise<RerankerInstance | null> {
     try {
+        const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import("@xenova/transformers");
+        env.allowLocalModels = false;
+        env.useBrowserCache = false;
+        if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+            env.cacheDir = "/tmp/.transformers_cache";
+        }
+
         const tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID);
         const model = await AutoModelForSequenceClassification.from_pretrained(MODEL_ID, {
             quantized: true,

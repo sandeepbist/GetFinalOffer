@@ -2,10 +2,17 @@ import { Redis } from "@upstash/redis";
 import { Index } from "@upstash/vector";
 import type { CandidateSummaryDTO, CandidateSearchFilters } from "@/features/recruiter/candidates-dto";
 
-const redis = new Redis({
-    url: process.env.UPSTASH_REDIS_REST_URL || process.env.REDIS_URL || "",
-    token: process.env.UPSTASH_REDIS_REST_TOKEN || "",
-});
+let restRedis: Redis | undefined;
+
+function getRestRedis(): Redis | undefined {
+    const { UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN } = process.env;
+    if (!UPSTASH_REDIS_REST_URL || !UPSTASH_REDIS_REST_TOKEN) return;
+
+    return restRedis ??= new Redis({
+        url: UPSTASH_REDIS_REST_URL,
+        token: UPSTASH_REDIS_REST_TOKEN,
+    });
+}
 
 const CACHE_TTL_SECONDS = 60 * 60 * 24;
 const CACHE_PREFIX = "search:cache";
@@ -72,8 +79,7 @@ export class SemanticCache {
     ): Promise<CachedSearchResult | null> {
         const key = this.getExactKey(query, filters);
         try {
-            const data = await redis.get<CachedSearchResult>(key);
-            return data || null;
+            return await getRestRedis()?.get<CachedSearchResult>(key) ?? null;
         } catch (error) {
             console.warn("Redis exact cache read failed", error);
             return null;
@@ -86,8 +92,9 @@ export class SemanticCache {
         // Org safety lives in the deterministic vector id (per query+filter
         // pair), so a cross-org query never retrieves another org's vector.
         try {
+            const redis = getRestRedis();
             const index = getVectorIndex();
-            if (!index) return null;
+            if (!redis || !index) return null;
 
             const results = await index.query({
                 vector: queryEmbedding,
@@ -125,6 +132,9 @@ export class SemanticCache {
         };
 
         try {
+            const redis = getRestRedis();
+            if (!redis) return;
+
             const memberKey = (userId: string) => `${MEMBER_PREFIX}:${userId}`;
 
             const pipeline = redis.pipeline();
@@ -162,6 +172,9 @@ export class SemanticCache {
      */
     static async invalidateCandidate(userId: string): Promise<void> {
         try {
+            const redis = getRestRedis();
+            if (!redis) return;
+
             const memberKey = `${MEMBER_PREFIX}:${userId}`;
             const keys = await redis.smembers(memberKey);
             await redis.del(memberKey);

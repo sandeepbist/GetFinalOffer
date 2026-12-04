@@ -1,3 +1,4 @@
+import type { RecruiterPreferences } from "./discovery-preferences";
 import { VerificationStatus } from "./dashboard/components/VerifyCallout";
 
 export interface InterviewProgressEntryDTO {
@@ -22,6 +23,7 @@ export interface CandidateProfileSummaryDTO {
   skillIds: string[];
   skills: string[];
   hiddenOrganisationIds?: string[];
+  preferences?: RecruiterPreferences;
   interviewProgress: InterviewProgressEntryDTO[];
   verificationStatus: VerificationStatus;
 }

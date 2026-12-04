@@ -13,6 +13,7 @@ import { WelcomeBanner } from "./components/WelcomeBanner";
 import { ProfileCard } from "./components/ProfileCard";
 import { ProfileProfessionalForm } from "./components/ProfileProfessionalForm";
 import { InterviewProgressManager } from "./components/InterviewProgressManager";
+import { DiscoveryPreferencesCard } from "./components/DiscoveryPreferencesCard";
 import { HideOrganisations } from "./components/HideOrganisations";
 import { authClient } from "@/lib/auth/auth-client";
 import {
@@ -471,7 +472,13 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-6"
         >
+          <DiscoveryPreferencesCard
+            name={user.name}
+            title={profile.professionalTitle}
+            location={profile.location}
+          />
           <HideOrganisations
             partnerOrgs={partnerOrgs}
             hiddenOrgs={hiddenOrgs}

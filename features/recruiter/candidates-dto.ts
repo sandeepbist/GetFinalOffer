@@ -1,3 +1,5 @@
+import type { RecruiterPreferences } from "@/features/candidate/discovery-preferences";
+
 export interface CandidateSummaryDTO {
   id: string;
   name: string;
@@ -47,6 +49,7 @@ export interface CandidateProfilePreviewDTO {
   email: string;
   image?: string | null;
   title: string;
+  preferences?: RecruiterPreferences;
   currentRole?: string | null;
   location: string;
   yearsExperience: number;

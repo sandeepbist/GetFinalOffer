@@ -10,7 +10,7 @@ import { queueGraphSync } from "@/lib/graph/sync";
 import { SemanticCache } from "@/lib/semantic-cache";
 import { normalizeSkill, toGraphSkillKey } from "@/lib/graph/normalize-skill";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
-import { VectorizerOutput } from "./ingestion-dto";
+import { RESUME_EVIDENCE_TYPE, type VectorizerOutput } from "./ingestion-dto";
 
 async function syncShadowProfile(userId: string) {
     const [candidate] = await db
@@ -88,7 +88,7 @@ export const broadcasterWorker = new Worker<VectorizerOutput>(
                             name: skill.name,
                             normalizedName: normalized,
                             confidence: skill.confidence,
-                            evidenceType: skill.evidenceType,
+                            evidenceType: RESUME_EVIDENCE_TYPE,
                         })
                     );
                 }

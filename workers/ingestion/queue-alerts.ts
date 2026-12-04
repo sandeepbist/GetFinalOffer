@@ -8,14 +8,22 @@ const extractorQueue = new Queue(INGESTION_QUEUE_A, {
 });
 const queues = [extractorQueue, vectorizerQueue, broadcasterQueue];
 const STALL_MINUTES = 15;
+const PAGE_SIZE = 100;
+
+async function getOldestQueuedTimestamp(queue: Queue): Promise<number> {
+  let oldest = Infinity;
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const jobs = await queue.getJobs(["waiting", "active"], offset, offset + PAGE_SIZE - 1);
+    for (const job of jobs) oldest = Math.min(oldest, job.timestamp);
+    if (jobs.length < PAGE_SIZE) return oldest;
+  }
+}
 
 export async function checkResumeQueueAge(): Promise<void> {
   if (!process.env.PAGERDUTY_ROUTING_KEY) return;
 
   await Promise.all(queues.map(async (queue) => {
-    const jobs = await queue.getJobs(["waiting", "active"], 0, 0, true);
-    if (jobs.length === 0) return;
-    const oldestTimestamp = Math.min(...jobs.map(({ timestamp }) => timestamp));
+    const oldestTimestamp = await getOldestQueuedTimestamp(queue);
     const ageMinutes = Math.floor((Date.now() - oldestTimestamp) / 60_000);
     if (ageMinutes < STALL_MINUTES) return;
 

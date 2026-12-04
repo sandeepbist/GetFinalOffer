@@ -1,4 +1,4 @@
-import { test as base, Page } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 export const CANDIDATE_CREDENTIALS = {
   email: 'a@a.com',
@@ -14,15 +14,15 @@ export const test = base.extend<{
   candidatePage: Page;
   recruiterPage: Page;
 }>({
-  candidatePage: async ({ browser }, use) => {
-    const context = await browser.newContext();
+  candidatePage: async ({ browser, baseURL }, use) => {
+    const context = await browser.newContext({ baseURL });
     const page = await context.newPage();
     await loginAs(page, 'candidate');
     await use(page);
     await context.close();
   },
-  recruiterPage: async ({ browser }, use) => {
-    const context = await browser.newContext();
+  recruiterPage: async ({ browser, baseURL }, use) => {
+    const context = await browser.newContext({ baseURL });
     const page = await context.newPage();
     await loginAs(page, 'recruiter');
     await use(page);
@@ -30,20 +30,17 @@ export const test = base.extend<{
   },
 });
 
-export { expect } from '@playwright/test';
+export { expect };
 
 export async function loginAs(page: Page, role: 'candidate' | 'recruiter') {
   const credentials = role === 'candidate' ? CANDIDATE_CREDENTIALS : RECRUITER_CREDENTIALS;
 
-  await page.goto('/auth');
-  await page.waitForLoadState('domcontentloaded');
-  await page.waitForTimeout(1000);
-
-  await page.getByPlaceholder(/name@company\.com/i).fill(credentials.email);
-  await page.locator('input[type="password"]').first().fill(credentials.password);
-  await page.getByRole('button', { name: /sign in/i }).click();
-
-  await page.waitForURL('**/dashboard', { timeout: 30000 });
+  const response = await page.request.post('/api/auth/sign-in/email', {
+    data: credentials,
+  });
+  await expect(response).toBeOK();
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/\/dashboard$/);
 }
 
 export async function waitForPageLoad(page: Page) {

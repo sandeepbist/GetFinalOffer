@@ -69,7 +69,7 @@ test.describe('Recruiter Dashboard', () => {
     });
 
     test('should display recent outreach section', async ({ page }) => {
-        await expect(page.getByText(/recent outreach/i)).toBeVisible();
+        await expect(page.getByText('Recent Outreach', { exact: true })).toBeVisible();
     });
 
     test('should display talent search option', async ({ page }) => {
@@ -77,7 +77,7 @@ test.describe('Recruiter Dashboard', () => {
     });
 
     test('should navigate to candidate search', async ({ page }) => {
-        const searchLink = page.getByRole('link', { name: /go to search/i });
+        const searchLink = page.getByRole('link', { name: /open candidate search/i });
         await expect(searchLink).toBeVisible();
 
         await searchLink.click();
@@ -235,6 +235,6 @@ test.describe('Recruiter Candidate Search', () => {
         await graphBadge.click();
 
         await expect(page.getByText(/graph match reasoning/i)).toBeVisible();
-        await expect(page.getByText(/frontend engineer/i)).toBeVisible();
+        await expect(page.getByText('path: frontend engineer -> React', { exact: true })).toBeVisible();
     });
 });

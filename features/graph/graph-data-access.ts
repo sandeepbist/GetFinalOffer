@@ -29,23 +29,17 @@ export function applyGraphScoresToCandidates(
   blendWeight: number,
   blendVariant: string
 ): CandidateSummaryDTO[] {
-  if (!expansion || expansion.expandedSkills.length === 0) return candidates;
+  if (mode !== "on" || !expansion || expansion.expandedSkills.length === 0) return candidates;
 
   const expansionMap = buildExpansionMap(expansion.expandedSkills);
   for (const candidate of candidates) {
     const graph = scoreCandidateFromExpandedSkills(candidate.skills, expansionMap, topK);
-    if (mode === "on") {
-      candidate.graphScore = graph.score;
-      candidate.graphMatches = graph.matches;
-      candidate.blendVariant = blendVariant;
-      const baselineScore = existingScores[candidate.id] ?? (candidate.matchScore || 0);
-      candidate.matchScore = blendScores(baselineScore, graph.score, blendWeight);
-    }
+    candidate.graphScore = graph.score;
+    candidate.graphMatches = graph.matches;
+    candidate.blendVariant = blendVariant;
+    const baselineScore = existingScores[candidate.id] ?? (candidate.matchScore || 0);
+    candidate.matchScore = blendScores(baselineScore, graph.score, blendWeight);
   }
 
-  if (mode === "on") {
-    candidates.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
-  }
-
-  return candidates;
+  return candidates.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
 }

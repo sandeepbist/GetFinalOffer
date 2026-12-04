@@ -1,6 +1,7 @@
 import { redis } from "@/lib/redis";
 import type { CandidateSearchFilters } from "@/features/recruiter/candidates-dto";
 import { toGraphSkillKey } from "@/lib/graph/normalize-skill";
+import { z } from "zod";
 
 interface ShadowProfile {
     id: string;
@@ -11,6 +12,7 @@ interface ShadowProfile {
 
 const SEARCH_POOL_KEY = "search:pool:all";
 const MAX_SEARCH_POOL_SIZE = 200;
+const indexedIds = z.array(z.string());
 
 export class SearchEngine {
     private static async hydrateAndFilterShadows(
@@ -96,8 +98,13 @@ export class SearchEngine {
 
         const candidateWeightMap = new Map<string, number>();
 
-        for (const skillKey of uniqueSkills) {
-            const ids = await redis.smembers(`idx:skill:${skillKey}`);
+        const lookup = redis.pipeline();
+        for (const skillKey of uniqueSkills) lookup.smembers(`idx:skill:${skillKey}`);
+        const results = await lookup.exec();
+        if (!results) throw new Error("Expanded candidate lookup returned no responses");
+        for (const [error, reply] of results) {
+            if (error) throw error;
+            const ids = indexedIds.parse(reply);
             for (const id of ids) {
                 candidateWeightMap.set(id, (candidateWeightMap.get(id) || 0) + 1);
             }

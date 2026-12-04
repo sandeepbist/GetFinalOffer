@@ -38,8 +38,7 @@ import type {
     SearchResult
 } from "@/features/recruiter/candidates-dto";
 
-const THRESHOLD_STRICT = 0.32;
-const THRESHOLD_LOOSE = 0.10;
+const MATCH_DISTANCE = 0.32;
 const RECALL_POOL_SIZE = 50;
 const LIVE_POOL_SIZE = 200;
 
@@ -148,6 +147,39 @@ async function safeRecordGraphMetrics(metrics: GraphMetricEnvelope): Promise<voi
     }
 }
 
+async function loadGraphCandidates(
+    query: string,
+    strategy: Promise<SearchStrategy> | undefined,
+    filters: CandidateSearchFilters,
+) {
+    const metrics = graphMetricDefaults();
+    let expansion: GraphExpansionResult | null = null;
+    let ids: string[] = [];
+    if (strategy) {
+        metrics.graphEnabled = true;
+        try {
+            expansion = await expandGraphQuery(query, (await strategy).expandedKeywords);
+            metrics.graphLatencyMs = expansion.latencyMs;
+            metrics.graphFallbackUsed = expansion.fallbackUsed;
+            metrics.expandedSkillCount = expansion.expandedSkills.length;
+            metrics.graphSeedCount = expansion.seedDebug?.totalSeeds ?? 0;
+            metrics.graphStrictMatchRows = expansion.seedDebug?.strictMatchRows ?? 0;
+            metrics.graphContainsFallbackUsed = expansion.seedDebug?.containsFallbackUsed ?? false;
+            metrics.graphContainsMatchRows = expansion.seedDebug?.containsMatchRows ?? 0;
+            if (expansion.expandedSkills.length > 0) {
+                const pool = await SearchEngine.searchByExpandedSkills(
+                    expansion.expandedSkills.map((skill) => skill.normalizedSkill), filters, 1, LIVE_POOL_SIZE,
+                );
+                ids = pool.ids;
+            }
+        } catch (error) {
+            console.warn("Graph candidate retrieval failed", error);
+            metrics.graphFallbackUsed = true;
+        }
+    }
+    return { expansion, ids, metrics };
+}
+
 export async function searchCandidatesHybrid(
     query: string,
     page: number,
@@ -170,54 +202,21 @@ export async function searchCandidatesHybrid(
         return getCachedResults(cached, filters, viewer, page, pageSize, metrics);
     }
 
-    const graphDecision = decideGraphExecution(query, viewer.userId);
-    const graphMode = graphDecision.mode;
-    const graphAllowed = graphDecision.enabled;
-
-    let strategy: SearchStrategy | null = null;
-    let graphExpansion: GraphExpansionResult | null = null;
-    let graphMetrics: GraphMetricEnvelope = graphMetricDefaults();
-
-    if (query.trim() && graphAllowed) {
-        try {
-            strategy = await StrategistAgent.analyzeQuery(query);
-            graphExpansion = await expandGraphQuery(query, strategy.expandedKeywords);
-
-            graphMetrics = {
-                graphEnabled: true,
-                graphLatencyMs: graphExpansion.latencyMs,
-                graphFallbackUsed: graphExpansion.fallbackUsed,
-                expandedSkillCount: graphExpansion.expandedSkills.length,
-                graphNewCandidatesFound: 0,
-                graphSeedCount: graphExpansion.seedDebug?.totalSeeds || 0,
-                graphStrictMatchRows: graphExpansion.seedDebug?.strictMatchRows || 0,
-                graphContainsFallbackUsed: graphExpansion.seedDebug?.containsFallbackUsed || false,
-                graphContainsMatchRows: graphExpansion.seedDebug?.containsMatchRows || 0,
-            };
-        } catch (error) {
-            console.warn("Graph expansion failed", error);
-            graphMetrics.graphEnabled = true;
-            graphMetrics.graphFallbackUsed = true;
-        }
-    }
+    const { mode: graphMode, enabled: graphAllowed } = decideGraphExecution(query, viewer.userId);
+    const strategy = graphAllowed ? StrategistAgent.analyzeQuery(query) : undefined;
+    const [liveIds, graph] = await Promise.all([
+        SearchEngine.searchLive(query, filters, 1, LIVE_POOL_SIZE).then(({ ids }) => ids).catch((error: unknown): string[] => {
+            console.warn("Live candidate lookup failed", error);
+            return [];
+        }),
+        loadGraphCandidates(query, strategy, filters),
+    ]);
+    const { expansion: graphExpansion, ids: graphCandidateIds, metrics: graphMetrics } = graph;
 
     try {
-        const liveResult = await SearchEngine.searchLive(query, filters, 1, LIVE_POOL_SIZE);
-
-        let graphLiveIds: string[] = [];
-        if (graphExpansion && graphExpansion.expandedSkills.length > 0) {
-            const graphPool = await SearchEngine.searchByExpandedSkills(
-                graphExpansion.expandedSkills.map((s) => s.normalizedSkill),
-                filters,
-                1,
-                LIVE_POOL_SIZE
-            );
-            graphLiveIds = graphPool.ids;
-        }
-
         const combinedLiveIds = graphMode === "on"
-            ? dedupeIds([...liveResult.ids, ...graphLiveIds])
-            : liveResult.ids;
+            ? dedupeIds([...liveIds, ...graphCandidateIds])
+            : liveIds;
 
         if (combinedLiveIds.length > 0) {
             console.debug(`Live search found ${combinedLiveIds.length} candidates`);
@@ -225,7 +224,7 @@ export async function searchCandidatesHybrid(
             const baseScores = buildRankScoreMap(combinedLiveIds);
             const hydratedLive = await hydrateCandidates(combinedLiveIds, filters, baseScores);
             graphMetrics.graphNewCandidatesFound = hydratedLive.data.filter(
-                ({ id }) => graphLiveIds.includes(id) && !liveResult.ids.includes(id)
+                ({ id }) => graphCandidateIds.includes(id) && !liveIds.includes(id)
             ).length;
 
             if (hydratedLive.total > 0) {
@@ -234,14 +233,12 @@ export async function searchCandidatesHybrid(
                     graphExpansion,
                     baseScores,
                     graphMode,
-                    getGraphTopK(strategy?.seniorityLevel || "Any"),
+                    getGraphTopK((await strategy)?.seniorityLevel),
                     getGraphBlendWeight(),
                     buildBlendVariant(getGraphBlendWeight())
                 );
 
-                if (query.trim()) {
-                    hydratedLive.data = await crossEncoderRerank(query, hydratedLive.data);
-                }
+                hydratedLive.data = await crossEncoderRerank(query, hydratedLive.data);
 
                 if (page === 1) {
                     SemanticCache.set(query, filters, hydratedLive.data).catch(console.error);
@@ -256,10 +253,7 @@ export async function searchCandidatesHybrid(
     }
 
     try {
-        const resolvedStrategy = strategy || await StrategistAgent.analyzeQuery(query);
-        strategy = resolvedStrategy;
-
-        console.debug("Search strategy:", resolvedStrategy);
+        const resolvedStrategy = await (strategy ?? StrategistAgent.analyzeQuery(query));
 
         const queryVector = await generateEmbedding(resolvedStrategy.semanticFocus);
 
@@ -269,41 +263,17 @@ export async function searchCandidatesHybrid(
             return getCachedResults(semanticCached, filters, viewer, page, pageSize, graphMetrics);
         }
 
-        const runSearch = async (threshold: number, forceVectorOnly = false) => {
-            const finalText = forceVectorOnly
-                ? ""
-                : resolvedStrategy.expandedKeywords.map((k) => `"${k}"`).join(" OR ");
-
-            return await supabase.rpc("match_candidates_hybrid", {
-                query_embedding: queryVector,
-                query_text: finalText,
-                match_threshold: threshold,
-                match_count: RECALL_POOL_SIZE,
-                min_experience: filters.minYears,
-                blocked_org_ids: [filters.recruiterOrgId],
-            }).select("candidate_id,match_score");
-        };
-
-        const [response, graphCandidateIds] = await Promise.all([
-            runSearch(THRESHOLD_STRICT, false),
-            (graphExpansion && graphExpansion.expandedSkills.length > 0)
-                ? SearchEngine.searchByExpandedSkills(
-                    graphExpansion.expandedSkills.map((s) => s.normalizedSkill),
-                    filters,
-                    1,
-                    LIVE_POOL_SIZE
-                  ).then((res) => res.ids)
-                : Promise.resolve([] as string[])
-        ]);
+        const response = await supabase.rpc("match_candidates_hybrid", {
+            query_embedding: queryVector,
+            query_text: resolvedStrategy.expandedKeywords.map((keyword) => `"${keyword}"`).join(" OR "),
+            match_threshold: MATCH_DISTANCE,
+            match_count: RECALL_POOL_SIZE,
+            min_experience: filters.minYears,
+            blocked_org_ids: [filters.recruiterOrgId],
+        }).select("candidate_id,match_score");
 
         if (response.error) throw new Error("Hybrid candidate search failed", { cause: response.error });
-        let rawMatches = matchRanks.parse(response.data);
-
-        if (rawMatches.length === 0) {
-            const looseResponse = await runSearch(THRESHOLD_LOOSE, true);
-            if (looseResponse.error) throw new Error("Vector candidate search failed", { cause: looseResponse.error });
-            rawMatches = matchRanks.parse(looseResponse.data);
-        }
+        const rawMatches = matchRanks.parse(response.data);
 
         const matchScores = Object.fromEntries(rawMatches.map((m) => [m.candidate_id, m.match_score]));
 
@@ -330,9 +300,7 @@ export async function searchCandidatesHybrid(
             buildBlendVariant(getGraphBlendWeight())
         );
 
-        if (query.trim() && hydratedMatches.data.length > 0) {
-            hydratedMatches.data = await crossEncoderRerank(query, hydratedMatches.data);
-        }
+        hydratedMatches.data = await crossEncoderRerank(query, hydratedMatches.data);
 
         const pageCandidates = paginateResults(hydratedMatches.data, page, pageSize);
 

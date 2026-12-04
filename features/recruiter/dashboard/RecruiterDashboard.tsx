@@ -281,6 +281,16 @@ export default function RecruiterDashboard({ user }: { user: TUserAuth }) {
                           {new Date(contact.contactedAt).toLocaleDateString()}
                         </span>
                         {getStatusBadge(contact.status)}
+                        {contact.emailState && (
+                          <span className="text-xs text-text-muted">
+                            {{
+                              queued: "Email queued",
+                              accepted: "Email accepted by provider",
+                              failed: "Email failed",
+                              cancelled: "Email cancelled",
+                            }[contact.emailState]}
+                          </span>
+                        )}
                       </div>
                     </motion.div>
                   ))}

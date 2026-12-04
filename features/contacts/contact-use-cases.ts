@@ -8,7 +8,7 @@ import type {
   ContactCreateResponse,
   RecruiterContactDTO,
   CandidateInviteDTO,
-  ContactStatus,
+  InviteAction,
 } from "./contact-dto";
 
 export function sendInvite(
@@ -29,7 +29,7 @@ export async function getCandidateInvites(): Promise<CandidateInviteDTO[]> {
 
 export async function respondToInvite(
   contactId: string,
-  status: ContactStatus
+  status: InviteAction
 ): Promise<boolean> {
   const res = await fetch("/api/contacts", {
     method: "PATCH",

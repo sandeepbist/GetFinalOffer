@@ -78,27 +78,3 @@ You can see the current status on your dashboard.
 — GetFinalOffer`,
   });
 }
-
-export async function notifyCandidateInvite(params: {
-  candidateEmail: string;
-  candidateName: string | null;
-  recruiterName: string | null;
-  organisationName: string | null;
-}): Promise<void> {
-  const firstName = params.candidateName?.split(" ")[0] || "there";
-  const fromWho = params.recruiterName
-    ? `${params.recruiterName}${params.organisationName ? ` at ${params.organisationName}` : ""}`
-    : "a recruiter";
-
-  await sendEmail({
-    to: params.candidateEmail,
-    subject: "You have a new invite on GetFinalOffer",
-    text: `Hi ${firstName},
-
-${fromWho} invited you to connect on GetFinalOffer.
-
-You can review and respond to the invite on your dashboard.
-
-— GetFinalOffer`,
-  });
-}

@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, notExists, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db from "@/db";
 import {
@@ -55,6 +55,7 @@ export async function getVisibleCandidateContactDetails(
         eq(gfoContactsTable.candidateUserId, gfoCandidatesTable.userId),
         eq(gfoContactsTable.contacter, "recruiter"),
         eq(gfoContactDetailsTable.status, "accepted"),
+        isNull(gfoContactDetailsTable.blockedAt),
       ))
   );
 

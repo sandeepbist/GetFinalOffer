@@ -1,3 +1,4 @@
+import { recordGraphOperationalMetric } from "@/lib/graph/metrics";
 import { deliverInviteEmail, pendingInviteEmails } from "@/features/contacts/invite-store";
 import { resendDelivery } from "@/lib/resend-delivery";
 
@@ -9,12 +10,16 @@ export async function processInviteEmails() {
   processing = true;
   try {
     for (const invite of await pendingInviteEmails()) {
-      await deliverInviteEmail(invite, (email, contactId) => send({
+      const result = await deliverInviteEmail(invite, (email, contactId) => send({
         to: email,
         subject: "You have a new invite on GetFinalOffer",
         text: "A recruiter invited you to connect on GetFinalOffer. Sign in to your candidate dashboard to respond.",
         key: `getoffer-invite/${contactId}`,
       }));
+      if (result) {
+        await recordGraphOperationalMetric(`invite_email_${result}_count`)
+          .catch(() => console.warn("Could not record invite email status"));
+      }
     }
   } finally {
     processing = false;

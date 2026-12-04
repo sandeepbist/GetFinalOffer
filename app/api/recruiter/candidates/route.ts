@@ -1,32 +1,37 @@
-import { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { searchLimiter, limitOrPassThrough } from "@/lib/limiter";
 import { searchCandidatesHybrid } from "@/features/recruiter/candidates-data-access";
 import { getRecruiterViewer } from "@/features/recruiter/candidate-access";
-import { getCurrentUserId } from "@/lib/auth/current-user";
+import { getCurrentSession } from "@/lib/auth/current-user";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
 import { candidateSearchSchema, parseSearchParams } from "@/features/common/api/validation";
+import { recordCandidateSearchResult } from "@/lib/observability/search-health";
 import { measureWorkflowRequest } from "@/lib/observability/workflow-metrics";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  return measureWorkflowRequest("candidate_search", () => searchCandidates(req));
+  return measureWorkflowRequest("candidate_search", async () => {
+    let status = 500;
+    try {
+      const response = await searchCandidates(req);
+      status = response.status;
+      return response;
+    } finally {
+      after(() => recordCandidateSearchResult(status).catch(() => console.warn("Could not record search health")));
+    }
+  });
 }
 
 async function searchCandidates(req: NextRequest) {
-  let userId: string;
   try {
-    userId = await getCurrentUserId();
-  } catch {
-    return ApiErrors.unauthorized();
-  }
+    const session = await getCurrentSession();
+    const userId = session?.user?.id;
+    if (!userId) return ApiErrors.unauthorized();
 
-  const { success, limit, reset, remaining } = await limitOrPassThrough(searchLimiter, userId);
-  if (!success) {
-    return ApiErrors.rateLimited(limit, remaining, reset);
-  }
+    const { success, limit, reset, remaining } = await limitOrPassThrough(searchLimiter, userId);
+    if (!success) return ApiErrors.rateLimited(limit, remaining, reset);
 
-  try {
     const parsed = parseSearchParams(req.nextUrl.searchParams, candidateSearchSchema);
 
     if ("error" in parsed) {

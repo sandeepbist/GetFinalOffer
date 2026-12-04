@@ -1,4 +1,4 @@
-import { redis } from "@/lib/redis";
+import { redis, telemetryRedis } from "@/lib/redis";
 import type { GraphMetricEnvelope } from "@/lib/graph/types";
 
 const GRAPH_METRIC_BUCKET_SET_KEY = "graph:metrics:buckets";
@@ -26,14 +26,16 @@ function bucketKey(bucket: string): string {
 async function trackMetric(
   bucket: string,
   field: string,
-  amount: number
+  amount: number,
+  client = redis
 ): Promise<void> {
   const key = bucketKey(bucket);
-  const pipeline = redis.pipeline();
+  const pipeline = client.pipeline();
   pipeline.hincrbyfloat(key, field, amount);
   pipeline.expire(key, 60 * 60 * 24 * 14);
   pipeline.sadd(GRAPH_METRIC_BUCKET_SET_KEY, bucket);
-  await pipeline.exec();
+  const result = await pipeline.exec();
+  if (!result || result.some(([error]) => error)) throw new Error("Could not store graph metric");
 }
 
 export async function recordGraphOperationalMetric(
@@ -41,7 +43,7 @@ export async function recordGraphOperationalMetric(
   amount = 1
 ): Promise<void> {
   const bucket = getMinuteBucket();
-  await trackMetric(bucket, metricName, amount);
+  await trackMetric(bucket, metricName, amount, telemetryRedis);
 }
 
 export async function recordGraphSearchMetrics(

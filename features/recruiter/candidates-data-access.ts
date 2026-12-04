@@ -287,11 +287,13 @@ export async function searchCandidatesHybrid(
                 : Promise.resolve([] as string[])
         ]);
 
-        let rawMatches = matchRanks.safeParse(response.data).data ?? [];
+        if (response.error) throw new Error("Hybrid candidate search failed", { cause: response.error });
+        let rawMatches = matchRanks.parse(response.data);
 
         if (rawMatches.length === 0) {
             const looseResponse = await runSearch(THRESHOLD_LOOSE, true);
-            rawMatches = matchRanks.safeParse(looseResponse.data).data ?? [];
+            if (looseResponse.error) throw new Error("Vector candidate search failed", { cause: looseResponse.error });
+            rawMatches = matchRanks.parse(looseResponse.data);
         }
 
         const matchScores = Object.fromEntries(rawMatches.map((m) => [m.candidate_id, m.match_score]));
@@ -342,10 +344,9 @@ export async function searchCandidatesHybrid(
         return toSearchResponse(hydratedMatches.data, viewer, page, pageSize, graphMetrics);
 
     } catch (error) {
-        console.error("Vector Search Failed", error);
         graphMetrics.graphFallbackUsed = true;
         await safeRecordGraphMetrics(graphMetrics);
-        return { data: [], total: 0, graphTelemetry: graphMetrics };
+        throw error;
     }
 }
 

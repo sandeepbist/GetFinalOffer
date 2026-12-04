@@ -3,6 +3,7 @@ import "dotenv/config";
 import { extractorWorker } from "./ingestion/extractor";
 import { vectorizerWorker } from "./ingestion/vectorizer";
 import { broadcasterWorker } from "./ingestion/Broadcaster";
+import { checkCandidateSearchHealth } from "./search-health-worker";
 import { checkResumeQueueAge, closeResumeQueueMonitoring } from "./ingestion/queue-alerts";
 import { reconcileResumes } from "./ingestion/resume-recovery";
 import { profileSyncProcessor } from "./profile-sync-worker";
@@ -115,6 +116,8 @@ async function runRetention() {
 
 const runResumeReconciliation = () => reconcileResumes().catch((error) => console.error("Resume reconciliation failed", error));
 
+const runSearchHealth = () => checkCandidateSearchHealth().catch(() => console.error("Candidate search health check failed"));
+
 const runInviteEmails = () => processInviteEmails().catch(() => console.error("Invite email queue check failed"));
 
 const runCandidateDeletions = () => processCandidateDeletions().catch(() => console.error("Candidate cleanup check failed"));
@@ -129,6 +132,7 @@ runBatchSync();
 runGraphMetricFlush();
 runGraphAlerts();
 runResumeQueueAlerts();
+runSearchHealth();
 runGraphProposalRanking();
 runRetention();
 
@@ -141,6 +145,7 @@ const timers: NodeJS.Timeout[] = [
   setInterval(runGraphMetricFlush, GRAPH_METRIC_FLUSH_INTERVAL_MS),
   setInterval(runGraphAlerts, GRAPH_ALERT_INTERVAL_MS),
   setInterval(runResumeQueueAlerts, GRAPH_ALERT_INTERVAL_MS),
+  setInterval(runSearchHealth, GRAPH_ALERT_INTERVAL_MS),
   setInterval(runGraphProposalRanking, GRAPH_PROPOSAL_RANK_INTERVAL_MS),
   // Daily is plenty for a retention job; it also runs once at boot.
   setInterval(runRetention, RETENTION_INTERVAL_MS),

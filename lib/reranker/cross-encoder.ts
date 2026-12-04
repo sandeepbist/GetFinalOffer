@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
@@ -6,11 +7,20 @@ type InferenceRequest =
     | { kind: "warm"; modelCache: string }
     | { kind: "rank"; query: string; passages: string[]; deadline: number };
 
+declare const __non_webpack_require__: NodeJS.Require;
+
 let worker: Worker | undefined;
 let finishBatch: ((logits: number[] | null) => void) | undefined;
 
 function startWorker(): Worker {
-    const next = new Worker(resolve("lib/reranker/inference-worker.mjs"), { execArgv: [] });
+    // Keep Node's package resolution visible to the serverless file tracer.
+    const runtimePath = typeof __non_webpack_require__ === "function"
+        ? __non_webpack_require__.resolve("@xenova/transformers")
+        : createRequire(resolve("package.json")).resolve("@xenova/transformers");
+    const next = new Worker(resolve("lib/reranker/inference-worker.mjs"), {
+        execArgv: [],
+        workerData: { runtimePath },
+    });
     next.on("message", (logits: number[] | null) => {
         const finish = finishBatch;
         finishBatch = undefined;

@@ -1,10 +1,10 @@
-import { createRequire } from "node:module";
-import { resolve } from "node:path";
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
-import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/recruiter/candidates": ["./lib/reranker/inference-worker.mjs"],
+  },
   serverExternalPackages: [
     "pdf-parse",
     "@napi-rs/canvas",
@@ -15,22 +15,7 @@ const nextConfig: NextConfig = {
   ],
 };
 
-export default withSentryConfig(async (phase: string) => {
-  if (phase !== PHASE_PRODUCTION_BUILD) return nextConfig;
-
-  // Next's route trace cannot follow the worker launched by the bundled handler.
-  const loadModule = createRequire(resolve("next.config.ts"));
-  const { nodeFileTrace }: {
-    nodeFileTrace(entries: string[]): Promise<{ fileList: Set<string> }>;
-  } = loadModule("next/dist/compiled/@vercel/nft");
-  const { fileList } = await nodeFileTrace(["lib/reranker/inference-worker.mjs"]);
-  return {
-    ...nextConfig,
-    outputFileTracingIncludes: {
-      "/api/recruiter/candidates": Array.from(fileList, file => `./${file}`),
-    },
-  };
-}, {
+export default withSentryConfig(nextConfig, {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 

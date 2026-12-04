@@ -20,7 +20,6 @@ import {
   getAllCompanies,
   getAllSkills,
   saveInterviewProgress,
-  uploadCandidateResume,
   updateCandidateProfile,
   requestCandidateVerification,
 } from "@/features/candidate/candidate-use-cases";
@@ -44,6 +43,7 @@ import type { SkillDTO } from "./components/SkillMultiSelect";
 import type { InterviewProgress } from "./components/InterviewProgressItem";
 import { VerificationStatus, VerifyCallout } from "./components/VerifyCallout";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useCandidateResume } from "./use-candidate-resume";
 
 function DashboardSkeleton() {
   return (
@@ -103,6 +103,8 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
   const [hiddenOrgs, setHiddenOrgs] = useState<string[]>([]);
   const [invites, setInvites] = useState<CandidateInviteDTO[]>(cached?.i ?? []);
   const [initFailed, setInitFailed] = useState(false);
+  const hasProfile = profile?.userId === user.id;
+  const { resumeView, handleResumeChange } = useCandidateResume(hasProfile ? user.id : null);
   const didFetch = useRef(false);
 
   const getErrorMessage = (err: unknown) => {
@@ -271,21 +273,9 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
     return true;
   };
 
-  const handleUpload = async (file: File) => {
-    try {
-      const url = await uploadCandidateResume(file);
-      if (url && profile) {
-        setProfile({ ...profile, resumeUrl: url });
-        toast.success("Resume uploaded");
-      }
-    } catch (err: unknown) {
-      toast.error(getErrorMessage(err) || "Resume upload failed");
-    }
-  };
-
   const saveProfile = async () => {
     try {
-      await updateCandidateProfile({
+      const saved = await updateCandidateProfile({
         professionalTitle: formVals.professionalTitle,
         currentRole: formVals.currentRole,
         yearsExperience: Number(formVals.yearsExperience),
@@ -293,6 +283,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
         bio: formVals.about,
         skillIds: selSkills,
       });
+      if (!saved) throw new Error("Failed to update profile");
       setProfile(await getCandidateProfile());
       setEditing(false);
       toast.success("Profile updated");
@@ -336,7 +327,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
     profile?.yearsExperience,
     profile?.location,
     profile?.bio,
-    profile?.resumeUrl,
+    resumeView?.active,
   ];
   const filledCount = completionFields.filter((f) => f).length;
   const completion = Math.round((filledCount / completionFields.length) * 100);
@@ -376,9 +367,9 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           profileImage={user.image || "/avatar.jpg"}
           completion={completion}
           skills={skillNames}
-          resumeUrl={profile?.resumeUrl}
+          resume={resumeView}
           isLocked={!isProfileComplete}
-          onUpload={handleUpload}
+          onResumeChange={handleResumeChange}
           onEdit={() => setEditing(true)}
         />
 
@@ -426,7 +417,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label="Decline invite"
+                          aria-label={`Decline invitation from ${invite.recruiterName}`}
                           className="text-text-muted hover:text-destructive hover:bg-destructive/10"
                           onClick={() =>
                             handleInviteResponse(invite.id, "rejected")
@@ -436,6 +427,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                         </Button>
                         <Button
                           size="sm"
+                          aria-label={`Accept invitation from ${invite.recruiterName}`}
                           className="min-w-[92px]"
                           onClick={() =>
                             handleInviteResponse(invite.id, "accepted")

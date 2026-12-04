@@ -11,28 +11,6 @@ export interface InterviewProgressEntryDTO {
   dateCleared: string;
 }
 
-export interface CreateCandidateProfileDTO {
-  userId: string;
-  professionalTitle: string;
-  currentRole: string;
-  yearsExperience: number;
-  location: string;
-  bio: string;
-  verificationStatus: VerificationStatus;
-  skillIds: string[];
-  skills: string[];
-  interviewProgress: InterviewProgressEntryDTO[];
-  resumeFile: File;
-}
-
-export interface CreateCandidateProfileResponseDTO {
-  success: boolean;
-}
-
-export interface CreateCandidateResponse {
-  success: boolean;
-}
-
 export interface CandidateProfileSummaryDTO {
   userId: string;
   professionalTitle: string;
@@ -88,8 +66,4 @@ export type VerificationRequestDTO =
 export interface VerificationResponseDTO {
   success: boolean;
   error?: string;
-}
-
-export interface ResumeUploadResponseDTO {
-  resumeUrl: string;
 }

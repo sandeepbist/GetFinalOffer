@@ -1,8 +1,10 @@
 import { Job } from "bullmq";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import db from "@/db";
 import {
   gfoCandidateSkillsTable,
+  gfoCandidateResumeVersionsTable,
+  gfoCandidatesTable,
   gfoSkillsLibraryTable,
   gfoGraphSyncStateTable,
 } from "@/db/schemas";
@@ -13,9 +15,11 @@ import { normalizeSkill, toGraphSkillKey } from "@/lib/graph/normalize-skill";
 import { recordGraphOperationalMetric } from "@/lib/graph/metrics";
 import type { GraphSyncJobPayload } from "@/lib/graph/sync";
 import type { CandidateSkillEvidence } from "@/lib/graph/types";
+import { lockCandidate } from "@/features/candidate/candidate-writes";
 
 const EXTRACTED_SKILL_MIN_CONFIDENCE = 0.45;
 const EXTRACTED_SKILL_WEIGHT = 0.7;
+const indexRedis = redis.duplicate({ commandTimeout: 3000, enableOfflineQueue: false, maxRetriesPerRequest: 0 });
 
 function mergeSkills(
   profileSkills: CandidateSkillEvidence[],
@@ -41,8 +45,8 @@ function mergeSkills(
   return Array.from(merged.values());
 }
 
-async function fetchProfileSkills(userId: string): Promise<CandidateSkillEvidence[]> {
-  const rows = await db
+async function fetchProfileSkills(userId: string, tx: Parameters<typeof lockCandidate>[0]): Promise<CandidateSkillEvidence[]> {
+  const rows = await tx
     .select({
       skillId: gfoCandidateSkillsTable.skillId,
       name: gfoSkillsLibraryTable.name,
@@ -144,7 +148,7 @@ async function syncCandidateSkillIndexes(
   skills: CandidateSkillEvidence[]
 ): Promise<void> {
   const registryKey = `candidate:skill-indexes:${userId}`;
-  const prevSkillKeys = new Set(await redis.smembers(registryKey));
+  const prevSkillKeys = new Set(await indexRedis.smembers(registryKey));
   const nextSkillKeys = new Set<string>();
 
   for (const skill of skills) {
@@ -153,7 +157,7 @@ async function syncCandidateSkillIndexes(
     nextSkillKeys.add(`idx:skill:${key}`);
   }
 
-  const pipeline = redis.pipeline();
+  const pipeline = indexRedis.multi();
 
   for (const skillKey of nextSkillKeys) {
     pipeline.sadd(skillKey, userId);
@@ -170,32 +174,42 @@ async function syncCandidateSkillIndexes(
     for (const skillKey of nextSkillKeys) {
       pipeline.sadd(registryKey, skillKey);
     }
-    pipeline.expire(registryKey, 60 * 60 * 24 * 30);
   }
 
-  await pipeline.exec();
+  const results = await pipeline.exec();
+  if (!results || results.some(([error]) => error)) throw new Error("Candidate skill index sync failed");
 }
 
 export async function graphSyncProcessor(job: Job<GraphSyncJobPayload>) {
-  const { userId, extractedSkills = [] } = job.data;
+  const { userId } = job.data;
+  const result = await db.transaction(async (tx) => {
+    // Graph jobs can run on different replicas. Read after taking the lock so
+    // old queued jobs always project the current published resume.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'candidate-graph:' + userId}, 0))`);
+    const [profile] = await tx.select({
+      resumeUrl: gfoCandidatesTable.resumeUrl,
+      extractedSkills: gfoCandidateResumeVersionsTable.extractedSkills,
+    }).from(gfoCandidatesTable).leftJoin(gfoCandidateResumeVersionsTable, and(
+      eq(gfoCandidateResumeVersionsTable.candidateUserId, userId),
+      eq(gfoCandidateResumeVersionsTable.status, "ready"),
+    )).where(eq(gfoCandidatesTable.userId, userId));
+    if (!profile) return null;
 
-  const profileSkills = await fetchProfileSkills(userId);
-  const redisExtractedSkills = await fetchExtractedSkillsFromRedis(userId);
+    const profileSkills = await fetchProfileSkills(userId, tx);
+    const extracted = profile.extractedSkills?.map((skill): CandidateSkillEvidence => ({
+      name: skill.name,
+      normalizedName: normalizeSkill(skill.name),
+      source: "extracted",
+      confidence: skill.confidence,
+    })) ?? await fetchExtractedSkillsFromRedis(userId);
+    const merged = mergeSkills(profileSkills, extracted);
+    const syncedSkills = await syncCandidateToGraph(userId, merged);
 
-  const runtimeExtracted = extractedSkills.map((skill) => ({
-    name: skill.name,
-    normalizedName: normalizeSkill(skill.name),
-    source: "extracted" as const,
-    confidence: Number(skill.confidence || 0),
-  }));
+    const candidate = await lockCandidate(tx, userId);
+    if (candidate?.resumeUrl !== profile.resumeUrl) return null;
+    await syncCandidateSkillIndexes(userId, merged);
 
-  const merged = mergeSkills(profileSkills, [...runtimeExtracted, ...redisExtractedSkills]);
-  const syncedSkills = await syncCandidateToGraph(userId, merged);
-  await syncCandidateSkillIndexes(userId, merged);
-
-  await db
-    .insert(gfoGraphSyncStateTable)
-    .values({
+    await tx.insert(gfoGraphSyncStateTable).values({
       candidateUserId: userId,
       lastSyncedAt: new Date(),
       lastError: null,
@@ -211,11 +225,14 @@ export async function graphSyncProcessor(job: Job<GraphSyncJobPayload>) {
         updatedAt: new Date(),
       },
     });
+    return { userId, syncedSkills };
+  });
+  if (!result) return;
 
   await recordGraphOperationalMetric("graph_sync_success_count", 1);
-  await recordGraphOperationalMetric("graph_synced_skill_count", syncedSkills);
+  await recordGraphOperationalMetric("graph_synced_skill_count", result.syncedSkills);
 
-  return { userId, syncedSkills };
+  return result;
 }
 
 export const graphSyncWorker = createWorker(

@@ -1,17 +1,17 @@
 import apiAdapter from "@/features/common/api/api-local-adapter";
 import type {
   CandidateProfileSummaryDTO,
-  CreateCandidateProfileDTO,
-  CreateCandidateResponse,
   InterviewProgressEntryDTO,
   UpdateCandidateProfileDTO,
   VerificationRequestDTO,
   VerificationResponseDTO,
-  ResumeUploadResponseDTO,
 } from "./candidate-dto";
 import type { CompanyDTO } from "./dashboard/components/SingleCompanySelect";
 import type { SkillDTO } from "./dashboard/components/SkillMultiSelect";
 import { getCandidateFullById as repoGet } from "./candidate-repository";
+import {
+  RESUME_MIME, resumeFileSchema, resumeStatusSchema, resumeUploadSchema, resumeViewSchema,
+} from "./resume-contract";
 
 export async function getCandidateProfile(): Promise<CandidateProfileSummaryDTO | null> {
   const res = await apiAdapter.get<CandidateProfileSummaryDTO>("/candidate");
@@ -22,36 +22,7 @@ export function getCandidateFullById(id: string) {
   return repoGet(id);
 }
 
-export async function createCandidateProfile(
-  dto: CreateCandidateProfileDTO
-): Promise<boolean> {
-  const body = new FormData();
-  // The server derives the user from the session; only the profile fields
-  // and the resume file travel in the request.
-  body.append(
-    "profile",
-    JSON.stringify({
-      professionalTitle: dto.professionalTitle,
-      currentRole: dto.currentRole,
-      yearsExperience: dto.yearsExperience,
-      location: dto.location,
-      bio: dto.bio,
-      skillIds: dto.skillIds,
-      interviewProgress: dto.interviewProgress,
-    })
-  );
-  body.append("resume", dto.resumeFile);
-
-  const res = await apiAdapter.post<CreateCandidateResponse>("/candidate", body);
-  return res.ok;
-}
-
-export async function updateCandidateProfile(
-  dto: Omit<
-    UpdateCandidateProfileDTO,
-    "userId" | "resumeFile" | "interviewProgress"
-  >
-): Promise<boolean> {
+export async function updateCandidateProfile(dto: UpdateCandidateProfileDTO): Promise<boolean> {
   const res = await apiAdapter.put("/candidate", dto);
   return res.ok;
 }
@@ -66,49 +37,34 @@ export async function saveInterviewProgress(
   return res.ok;
 }
 
-export async function uploadCandidateResume(
-  file: File
-): Promise<string | null> {
-  const body = new FormData();
-  body.append("resume", file);
-
-  const raw = await fetch("/api/candidate", { method: "PATCH", body });
-
-  if (!raw.ok) return null;
-
-  const json: unknown = await raw.json();
-
-  if (isResumeUploadResponse(json)) {
-    return json.resumeUrl;
-  }
-
-  if (isResumeUploadEnvelope(json)) {
-    return json.data.resumeUrl;
-  }
-
-  return null;
+export async function getCandidateResume(signal: AbortSignal) {
+  const res = await apiAdapter.get<unknown>("/candidate/resume", undefined, { signal });
+  if (!res.ok) throw new Error("Could not load resume status");
+  return resumeViewSchema.parse(res.data);
 }
 
-function isResumeUploadResponse(data: unknown): data is ResumeUploadResponseDTO {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    "resumeUrl" in data &&
-    typeof (data as ResumeUploadResponseDTO).resumeUrl === "string"
-  );
+export async function uploadCandidateResume(file: File) {
+  const parsed = resumeFileSchema.safeParse({ name: file.name, size: file.size, type: file.type || RESUME_MIME });
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message || "Choose a PDF file");
+
+  const res = await apiAdapter.post<unknown>("/candidate/resume", { action: "upload", ...parsed.data });
+  if (!res.ok) throw new Error(typeof res.error === "string" ? res.error : "Could not start resume upload");
+  const { id, uploadUrl } = resumeUploadSchema.parse(res.data);
+
+  const uploaded = await fetch(uploadUrl, {
+    method: "PUT",
+    credentials: "omit",
+    headers: { "Content-Type": RESUME_MIME, "x-upsert": "false", "Cache-Control": "no-store" },
+    body: file,
+  });
+  if (!uploaded.ok) throw new Error("Could not upload PDF. Choose the file to try again.");
+  return id;
 }
 
-function isResumeUploadEnvelope(
-  data: unknown
-): data is { success: true; data: ResumeUploadResponseDTO } {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    "success" in data &&
-    (data as { success?: unknown }).success === true &&
-    "data" in data &&
-    isResumeUploadResponse((data as { data?: unknown }).data)
-  );
+export async function updateCandidateResume(action: "complete" | "retry", id: string) {
+  const res = await apiAdapter.post<unknown>("/candidate/resume", { action, id });
+  if (!res.ok) throw new Error(typeof res.error === "string" ? res.error : "Could not update resume");
+  return resumeStatusSchema.parse(res.data);
 }
 
 export async function getAllCompanies(): Promise<CompanyDTO[]> {

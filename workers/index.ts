@@ -4,6 +4,7 @@ import { extractorWorker } from "./ingestion/extractor";
 import { vectorizerWorker } from "./ingestion/vectorizer";
 import { broadcasterWorker } from "./ingestion/Broadcaster";
 import { checkResumeQueueAge, closeResumeQueueMonitoring } from "./ingestion/queue-alerts";
+import { reconcileResumes } from "./ingestion/resume-recovery";
 import { profileSyncProcessor } from "./profile-sync-worker";
 import { graphSyncWorker } from "./graph-sync-worker";
 import { flushGraphMetricsProcessor } from "./graph-metrics-flush-worker";
@@ -18,19 +19,21 @@ const SYNC_INTERVAL_MS = 10 * 60 * 1000;
 const GRAPH_METRIC_FLUSH_INTERVAL_MS = 60 * 1000;
 const GRAPH_ALERT_INTERVAL_MS = 5 * 60 * 1000;
 const GRAPH_PROPOSAL_RANK_INTERVAL_MS = 60 * 60 * 1000;
+const RESUME_RECONCILIATION_INTERVAL_MS = 5 * 1000;
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN_TIMEOUT_MS = 30 * 1000;
 
 console.log(`[WorkerConfig] drainDelaySeconds=${getWorkerDrainDelaySeconds()}`);
 console.log("[Workers] Starting ingestion, graph, and analytics pipelines...");
 
-// Ingestion chain ordering lives in BullMQ Flows (see enqueueResumeIngestionFlow
+// Ingestion chain ordering lives in BullMQ Flows (see ensureResumeIngestionFlow
 // in lib/queue): extractor -> vectorizer -> broadcaster dependencies are stored
 // in Redis, so a process crash can never silently drop the rest of the chain.
 extractorWorker.on("failed", (job, err) => console.error(`[Extractor] Failed ${job?.id}`, err));
 vectorizerWorker.on("failed", (job, err) => console.error(`[Vectorizer] Failed ${job?.id}`, err));
 broadcasterWorker.on("failed", (job, err) => console.error(`[Broadcaster] Failed ${job?.id}`, err));
-broadcasterWorker.on("completed", (job) => {
+broadcasterWorker.on("completed", (job, published) => {
+  if (!published) return;
   Promise.all([
     recordGraphOperationalMetric("resume_ingestion_completed_count"),
     recordGraphOperationalMetric("resume_ingestion_latency_ms_sum", Date.now() - job.timestamp),
@@ -104,6 +107,9 @@ async function runRetention() {
   }
 }
 
+const runResumeReconciliation = () => reconcileResumes().catch((error) => console.error("Resume reconciliation failed", error));
+
+runResumeReconciliation();
 runBatchSync();
 runGraphMetricFlush();
 runGraphAlerts();
@@ -112,6 +118,7 @@ runGraphProposalRanking();
 runRetention();
 
 const timers: NodeJS.Timeout[] = [
+  setInterval(runResumeReconciliation, RESUME_RECONCILIATION_INTERVAL_MS),
   setInterval(runBatchSync, SYNC_INTERVAL_MS),
   setInterval(runGraphMetricFlush, GRAPH_METRIC_FLUSH_INTERVAL_MS),
   setInterval(runGraphAlerts, GRAPH_ALERT_INTERVAL_MS),

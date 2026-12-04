@@ -1,129 +1,118 @@
-import { Worker, Job, ConnectionOptions } from "bullmq";
+import { Worker, type ConnectionOptions } from "bullmq";
+import { and, eq } from "drizzle-orm";
 import db from "@/db";
 import {
-    gfoCandidateResumeChunksTable,
-    gfoCandidatesTable
+    gfoCandidateResumeVersionsTable as resumes,
+    gfoCandidateSkillsTable as candidateSkills,
+    gfoSkillsLibraryTable as skills,
 } from "@/db/schemas";
-import { eq } from "drizzle-orm";
+import { lockCandidate } from "@/features/candidate/candidate-writes";
+import { resumeAttemptCondition, resumePath, type ResumeAttempt } from "@/features/candidate/resume-versions";
 import { redis } from "@/lib/redis";
-import { queueGraphSync } from "@/lib/graph/sync";
+import { graphSyncQueue, INGESTION_QUEUE_C } from "@/lib/queue";
 import { SemanticCache } from "@/lib/semantic-cache";
 import { normalizeSkill, toGraphSkillKey } from "@/lib/graph/normalize-skill";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
-import { RESUME_EVIDENCE_TYPE, type VectorizerOutput } from "./ingestion-dto";
+import { RESUME_EVIDENCE_TYPE, type ExtractedSkill, type VectorizerOutput } from "./ingestion-dto";
+import { publishResume } from "./resume-publication";
 
-async function syncShadowProfile(userId: string) {
-    const [candidate] = await db
-        .select({
-            yearsExperience: gfoCandidatesTable.yearsExperience,
-            location: gfoCandidatesTable.location,
-            professionalTitle: gfoCandidatesTable.professionalTitle,
-        })
-        .from(gfoCandidatesTable)
-        .where(eq(gfoCandidatesTable.userId, userId));
+const SEARCH_TTL = 60 * 60 * 24 * 30;
+// Keep the candidate row lock bounded when Redis is unavailable.
+const searchRedis = redis.duplicate({ commandTimeout: 3000, enableOfflineQueue: false, maxRetriesPerRequest: 0 });
 
-    if (!candidate) return;
+type SearchPublication = { userId: string } & (
+    { versionId: string; attempt: number } | { legacyResumeUrl: string; extractedSkills: ExtractedSkill[] }
+);
 
-    const shadowKey = `candidate:shadow:${userId}`;
-    await redis.hset(shadowKey, {
-        exp: candidate.yearsExperience,
-        loc: candidate.location.toLowerCase(),
-        role: candidate.professionalTitle?.toLowerCase() || "",
-        indexedAt: Date.now()
-    });
-    await redis.expire(shadowKey, 60 * 60 * 24 * 30);
-}
-
-export const broadcasterWorker = new Worker<VectorizerOutput>(
-    "ingestion-broadcaster",
-    async (job: Job<VectorizerOutput>) => {
-        // Flow root: waits on the vectorizer child; its completed output is
-        // the actual input here. Fall back to job.data for standalone adds.
-        const childValues = await job.getChildrenValues<VectorizerOutput>();
-        const childKeys = Object.keys(childValues);
-        const vectorizerOutput =
-            childKeys.length > 0
-                ? childValues[childKeys[0]]
-                : job.data;
-
-        const { userId, vectors, rawChunks, extractedSkills } = vectorizerOutput;
-        console.log(`[Broadcaster] User ${userId} going live in search.`);
-
-        await db.transaction(async (tx) => {
-            await tx.delete(gfoCandidateResumeChunksTable)
-                .where(eq(gfoCandidateResumeChunksTable.candidateUserId, userId));
-
-            if (vectors.length > 0) {
-                const chunksData = rawChunks.map((text, idx) => ({
-                    candidateUserId: userId,
-                    chunkContent: text,
-                    chunkIndex: idx,
-                    embedding: vectors[idx],
-                }));
-                await tx.insert(gfoCandidateResumeChunksTable).values(chunksData);
-            }
-        });
-
-        const pipeline = redis.pipeline();
-        const extractedSkillKey = `candidate:extracted-skills:${userId}`;
-        pipeline.del(extractedSkillKey);
-
-        for (const skill of extractedSkills) {
-            if (skill.confidence > 0.6) {
-                // Must use the same slugger as SearchEngine/graph-sync so all
-                // readers agree on idx:skill:* keys (e.g. "Node.js" -> nodejs).
-                const skillKey = toGraphSkillKey(skill.name);
-                if (skillKey) {
-                    pipeline.sadd(`idx:skill:${skillKey}`, userId);
-                }
-            }
-
-            if (skill.confidence >= 0.45) {
-                const normalized = normalizeSkill(skill.name);
-                if (normalized) {
-                    pipeline.hset(
-                        extractedSkillKey,
-                        normalized,
-                        JSON.stringify({
-                            name: skill.name,
-                            normalizedName: normalized,
-                            confidence: skill.confidence,
-                            evidenceType: RESUME_EVIDENCE_TYPE,
-                        })
-                    );
-                }
-            }
+export async function syncResumeSearch(payload: SearchPublication) {
+    const { userId } = payload;
+    const synced = await db.transaction(async (tx) => {
+        const candidate = await lockCandidate(tx, userId);
+        if (!candidate) return false;
+        let extractedSkills: ExtractedSkill[];
+        if ("versionId" in payload) {
+            if (candidate.resumeUrl !== resumePath(userId, payload.versionId)) return false;
+            const [version] = await tx.select({ extractedSkills: resumes.extractedSkills }).from(resumes)
+                .where(and(resumeAttemptCondition(payload), eq(resumes.status, "ready")));
+            if (!version) return false;
+            extractedSkills = version.extractedSkills ?? [];
+        } else {
+            if (candidate.resumeUrl !== payload.legacyResumeUrl) return false;
+            extractedSkills = payload.extractedSkills;
         }
 
-        pipeline.zadd("search:pool:all", Date.now(), userId);
-        pipeline.expire(extractedSkillKey, 60 * 60 * 24 * 30);
+        const profileSkills = await tx.select({ name: skills.name }).from(candidateSkills)
+            .innerJoin(skills, eq(candidateSkills.skillId, skills.id))
+            .where(eq(candidateSkills.candidateUserId, userId));
+        const extractedSkillKey = `candidate:extracted-skills:${userId}`;
+        const registryKey = `candidate:skill-indexes:${userId}`;
+        const previousKeys = await searchRedis.smembers(registryKey);
+        const nextKeys = new Set<string>();
+        const pipeline = searchRedis.multi().del(extractedSkillKey);
 
-        await pipeline.exec();
+        for (const skill of extractedSkills) {
+            const normalizedName = normalizeSkill(skill.name);
+            if (normalizedName && skill.confidence >= 0.45) {
+                pipeline.hset(extractedSkillKey, normalizedName, JSON.stringify({
+                    name: skill.name, normalizedName, confidence: skill.confidence, evidenceType: RESUME_EVIDENCE_TYPE,
+                }));
+            }
+        }
+        for (const { name } of [...profileSkills, ...extractedSkills.filter((skill) => skill.confidence >= 0.45)]) {
+            const key = toGraphSkillKey(name);
+            if (key) nextKeys.add(`idx:skill:${key}`);
+        }
+        pipeline.del(registryKey);
+        for (const key of previousKeys) {
+            if (!nextKeys.has(key)) pipeline.srem(key, userId);
+        }
+        for (const key of nextKeys) pipeline.sadd(key, userId).sadd(registryKey, key);
+        pipeline.expire(extractedSkillKey, SEARCH_TTL);
+        const shadowKey = `candidate:shadow:${userId}`;
+        const now = Date.now();
+        pipeline.zadd("search:pool:all", now, userId).hset(shadowKey, {
+            exp: candidate.yearsExperience,
+            loc: candidate.location.toLowerCase(),
+            role: candidate.professionalTitle?.toLowerCase() || "",
+            indexedAt: now,
+        }).expire(shadowKey, SEARCH_TTL);
+        const results = await pipeline.exec();
+        if (!results || results.some(([error]) => error)) throw new Error("Resume search projection failed");
+        return true;
+    });
+    if (!synced) return;
 
-        await syncShadowProfile(userId);
-        // Fresh skills just replaced the old ones; drop every cached search
-        // payload containing this candidate so recruiters never see the
-        // previous resume's skill set for the rest of the cache TTL.
-        await SemanticCache.invalidateCandidate(userId).catch((err) =>
-            console.warn("Failed to invalidate search cache for candidate", userId, err)
+    const jobId = "versionId" in payload ? `graph-resume-${payload.versionId}` : `graph-sync-${userId}`;
+    await graphSyncQueue.add("sync-candidate-graph", { userId, reason: "resume_ingestion" }, { jobId });
+    await SemanticCache.invalidateCandidate(userId);
+    if ("versionId" in payload) {
+        await db.update(resumes).set({ searchSyncedAt: new Date() }).where(
+            and(resumeAttemptCondition(payload), eq(resumes.status, "ready")),
         );
-        await queueGraphSync({
-            userId,
-            reason: "resume_ingestion",
-            extractedSkills,
-        });
+    }
+}
 
-        console.log(`[Broadcaster] User ${userId} indexed.`);
-        return { success: true };
+export const broadcasterWorker = new Worker<VectorizerOutput | ResumeAttempt>(
+    INGESTION_QUEUE_C,
+    async (job) => {
+        const [output] = Object.values(await job.getChildrenValues<VectorizerOutput>());
+        if ("versionId" in job.data) {
+            if (!output) throw new Error("Resume embedding result is missing");
+            return publishResume(output, job.data);
+        }
+        const legacy = output ?? job.data;
+        if (legacy.legacyResumeUrl && await publishResume(legacy)) {
+            await syncResumeSearch({ userId: legacy.userId, legacyResumeUrl: legacy.legacyResumeUrl,
+                extractedSkills: legacy.extractedSkills });
+            return true;
+        }
+        return false;
     },
     {
         connection: redis as unknown as ConnectionOptions,
         concurrency: 1,
         drainDelay: getWorkerDrainDelaySeconds() * 1000,
-        // Stalled checks on: a dead worker's jobs retry per attempts.
-        // Locks auto-renew while the process is alive, so long healthy
-        // jobs are never falsely marked stalled.
         maxStalledCount: 2,
-        stalledInterval: 30 * 1000
+        stalledInterval: 30 * 1000,
     }
 );

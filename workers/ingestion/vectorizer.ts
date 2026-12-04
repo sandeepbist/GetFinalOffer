@@ -1,4 +1,4 @@
-import { Worker, Job, ConnectionOptions } from "bullmq";
+import { Worker, Job, UnrecoverableError, ConnectionOptions } from "bullmq";
 import { createHash } from "crypto";
 import db from "@/db";
 import { gfoCandidateResumeChunksTable } from "@/db/schemas";
@@ -6,6 +6,8 @@ import { eq } from "drizzle-orm";
 import { generateEmbeddingsBatch } from "@/lib/ai";
 import { redis } from "@/lib/redis";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
+import type { ResumeAttempt } from "@/features/candidate/resume-versions";
+import { isResumeAttemptPending } from "./resume-publication";
 import {
     ExtractorOutput,
     VectorizerOutput
@@ -15,9 +17,12 @@ function hashText(text: string): string {
     return createHash("sha256").update(text).digest("hex");
 }
 
-export const vectorizerWorker = new Worker<ExtractorOutput, VectorizerOutput>(
+export const vectorizerWorker = new Worker<ExtractorOutput | ResumeAttempt, VectorizerOutput>(
     "ingestion-vectorizer",
-    async (job: Job<ExtractorOutput>) => {
+    async (job: Job<ExtractorOutput | ResumeAttempt>) => {
+        if ("versionId" in job.data && !await isResumeAttemptPending(job.data)) {
+            throw new UnrecoverableError("Resume version is no longer pending");
+        }
         // In flow mode this job's data carries the extractor's payload;
         // it is set from the child's completed output when the flow parent
         // waits, but getChildrenValues is authoritative — read the child's
@@ -29,20 +34,12 @@ export const vectorizerWorker = new Worker<ExtractorOutput, VectorizerOutput>(
                 ? childValues[childKeys[0]]
                 : job.data;
 
-        const { userId, rawChunks, embedChunks, extractedSkills } = extractorOutput;
+        if (!("rawChunks" in extractorOutput) || !extractorOutput.rawChunks.length) {
+            throw new UnrecoverableError("Resume has no text chunks to embed");
+        }
+        const { userId, rawChunks, embedChunks, extractedSkills, legacyResumeUrl } = extractorOutput;
 
         console.log(`[Vectorizer] Starting for User: ${userId}. Chunks: ${rawChunks.length}`);
-
-        if (rawChunks.length === 0) {
-            return {
-                userId,
-                vectors: [],
-                chunkIds: [],
-                rawChunks: [],
-                embedChunks: [],
-                extractedSkills: []
-            };
-        }
 
         const existingRows = await db
             .select({
@@ -91,6 +88,7 @@ export const vectorizerWorker = new Worker<ExtractorOutput, VectorizerOutput>(
             userId,
             vectors: finalEmbeddings,
             chunkIds,
+            legacyResumeUrl,
             rawChunks,
             embedChunks,
             extractedSkills

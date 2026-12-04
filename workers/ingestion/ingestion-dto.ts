@@ -37,6 +37,7 @@ export function parseResumeSkills(input: unknown): ExtractedSkill[] {
 export const ExtractorOutputSchema = z.object({
     userId: z.string(),
     fullText: z.string(),
+    legacyResumeUrl: z.string().optional(),
     extractedSkills: z.array(ExtractedSkillSchema),
     // Raw resume text: what gets stored and shown in recruiter highlights.
     rawChunks: z.array(z.string()),
@@ -50,6 +51,7 @@ export type ExtractorOutput = z.infer<typeof ExtractorOutputSchema>;
 export const VectorizerOutputSchema = z.object({
     userId: z.string(),
     vectors: z.array(z.array(z.number())),
+    legacyResumeUrl: z.string().optional(),
     chunkIds: z.array(z.string()),
     rawChunks: z.array(z.string()),
     embedChunks: z.array(z.string()),

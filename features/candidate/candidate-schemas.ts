@@ -9,9 +9,12 @@ import {
   real,
   jsonb,
   pgEnum,
+  uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createId } from "@paralleldrive/cuid2";
+import type { ExtractedSkill } from "@/workers/ingestion/ingestion-dto";
 
 import { gfoUserTable } from "../auth/auth-schemas";
 import {
@@ -132,6 +135,26 @@ export const gfoCandidatesTable = pgTable("gfo_candidates", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+export const resumeStatusEnum = pgEnum("resume_status", [
+  "uploading", "queued", "processing", "ready", "failed", "superseded",
+]);
+
+export const gfoCandidateResumeVersionsTable = pgTable("gfo_candidate_resume_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateUserId: text("candidate_user_id").notNull()
+    .references(() => gfoCandidatesTable.userId, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  fileName: text("file_name").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  status: resumeStatusEnum("status").notNull().default("uploading"),
+  attempt: integer("attempt").notNull().default(1),
+  extractedSkills: jsonb("extracted_skills").$type<ExtractedSkill[]>(),
+  searchSyncedAt: timestamp("search_synced_at"),
+}, (table) => [
+  uniqueIndex("candidate_resume_version_idx").on(table.candidateUserId, table.version),
+  index("candidate_resume_status_idx").on(table.status, table.searchSyncedAt),
+]);
 
 export const gfoGraphSyncStateTable = pgTable(
   "gfo_graph_sync_state",

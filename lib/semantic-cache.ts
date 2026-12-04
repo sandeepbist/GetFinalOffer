@@ -180,22 +180,10 @@ export class SemanticCache {
     }
 
     private static async invalidateMember(memberKey: string): Promise<void> {
-        try {
-            const redis = getRestRedis();
-            if (!redis) return;
+        const redis = getRestRedis();
+        if (!redis) return;
 
-            const keys = await redis.smembers(memberKey);
-            await redis.del(memberKey);
-
-            if (keys.length > 0) {
-                await redis.del(...keys);
-            }
-
-            // The vector payloads die with their Redis keys; their vector
-            // entries become inert pointers and are overwritten by the next
-            // write for the same query (deterministic ids guarantee reuse).
-        } catch (error) {
-            console.warn("Cache invalidation failed", error);
-        }
+        const keys = await redis.smembers(memberKey);
+        await redis.del(memberKey, ...keys);
     }
 }

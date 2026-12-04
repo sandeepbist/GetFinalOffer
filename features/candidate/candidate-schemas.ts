@@ -156,6 +156,7 @@ export const gfoCandidateResumeVersionsTable = pgTable("gfo_candidate_resume_ver
   attempt: integer("attempt").notNull().default(1),
   extractedSkills: jsonb("extracted_skills").$type<ExtractedSkill[]>(),
   searchSyncedAt: timestamp("search_synced_at"),
+  skillRevision: integer("skill_revision").default(0).notNull(),
 }, (table) => [
   uniqueIndex("candidate_resume_version_idx").on(table.candidateUserId, table.version),
   index("candidate_resume_status_idx").on(table.status, table.searchSyncedAt),
@@ -477,3 +478,15 @@ export const gfoGraphSyncStateRelations = relations(
     }),
   })
 );
+
+export const gfoCandidateDeletionJobsTable = pgTable("gfo_candidate_deletion_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: text("candidate_id"),
+  resumePaths: jsonb("resume_paths").$type<string[]>().notNull().default([]),
+  verificationPaths: jsonb("verification_paths").$type<string[]>().notNull().default([]),
+  interviewIds: jsonb("interview_ids").$type<string[]>().notNull().default([]),
+  requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  nextAttemptAt: timestamp("next_attempt_at").notNull(),
+  completedAt: timestamp("completed_at"),
+  attempts: integer("attempts").default(0).notNull(),
+}, (table) => [index("gfo_candidate_deletion_due_idx").on(table.nextAttemptAt, table.completedAt)]);

@@ -1,0 +1,1 @@
+ALTER TABLE "gfo_candidate_resume_versions" ADD COLUMN "skill_revision" integer DEFAULT 0 NOT NULL;

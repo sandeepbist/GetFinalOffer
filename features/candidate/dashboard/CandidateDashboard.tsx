@@ -13,6 +13,8 @@ import { WelcomeBanner } from "./components/WelcomeBanner";
 import { ProfileCard } from "./components/ProfileCard";
 import { ProfileProfessionalForm } from "./components/ProfileProfessionalForm";
 import { InterviewProgressManager } from "./components/InterviewProgressManager";
+import { AccountDataCard } from "./components/AccountDataCard";
+import { ResumeSkillsCard } from "./components/ResumeSkillsCard";
 import { DiscoveryPreferencesCard } from "./components/DiscoveryPreferencesCard";
 import { HideOrganisations } from "./components/HideOrganisations";
 import { authClient } from "@/lib/auth/auth-client";
@@ -500,6 +502,17 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           transition={{ duration: 0.5, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
           className="space-y-6"
         >
+          {resumeView?.resume?.status === "ready" && (
+            <ResumeSkillsCard
+              key={resumeView.resume.id}
+              versionId={resumeView.resume.id}
+              availableSkills={skills}
+              onCorrected={async () => {
+                const updated = await getCandidateProfile();
+                if (updated) setProfile(updated);
+              }}
+            />
+          )}
           <DiscoveryPreferencesCard
             name={user.name}
             title={profile.professionalTitle}
@@ -527,6 +540,8 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           />
         </motion.div>
       )}
+
+      <AccountDataCard />
 
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent className="max-w-2xl">

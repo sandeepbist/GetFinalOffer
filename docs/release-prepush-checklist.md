@@ -96,6 +96,10 @@ pnpm db:migrate
 - [ ] Worker env vars set in Railway.
 - [ ] Neo4j credentials set in both runtime environments where graph path executes.
 - [ ] Post-deploy warmup completed.
+- [ ] The authenticated CI job passes its PostgreSQL restore check. For a
+      recovery rehearsal, restore private resume and verification files into
+      staging. Rebuild the search indexes and confirm an authorized user can
+      open a restored file. Record recovery time.
 - [ ] Metrics reviewed:
   - [ ] fallback count trend
   - [ ] zero expansion trend

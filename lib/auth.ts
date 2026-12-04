@@ -58,7 +58,7 @@ export const auth = betterAuth({
     // Tighter buckets on the credential endpoints: brute-force password
     // attempts and signup flooding are the two abuse patterns that matter.
     customRules: {
-      "/sign-in/email": { max: 10, window: 60 },
+      "/sign-in/email": { max: Number(process.env.AUTH_SIGN_IN_RATE_LIMIT_MAX) || 10, window: 60 },
       "/sign-up/email": { max: 5, window: 60 },
     },
   },

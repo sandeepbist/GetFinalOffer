@@ -23,7 +23,7 @@ test.describe('Authentication', () => {
     await page.locator('input[type="password"]').first().fill(CANDIDATE_CREDENTIALS.password);
     await page.getByRole('button', { name: /sign in/i }).click();
 
-    await page.waitForURL('**/dashboard', { timeout: 30000 });
+    await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/dashboard/);
   });
 
@@ -32,7 +32,7 @@ test.describe('Authentication', () => {
     await page.locator('input[type="password"]').first().fill(RECRUITER_CREDENTIALS.password);
     await page.getByRole('button', { name: /sign in/i }).click();
 
-    await page.waitForURL('**/dashboard', { timeout: 30000 });
+    await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/dashboard/);
   });
 

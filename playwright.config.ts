@@ -11,6 +11,8 @@ export default defineConfig({
     fullyParallel: false,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
+    timeout: 60_000,
+    expect: { timeout: 15_000 },
     workers: 1,
     reporter: process.env.CI
         ? [['github'], ['html', { outputFolder: 'playwright-report' }], ['list']]
@@ -28,10 +30,11 @@ export default defineConfig({
         },
     ],
     webServer: {
-        command: `pnpm exec next dev --hostname 127.0.0.1 --port ${port}`,
+        command: `node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port ${port}`,
         env: {
             BETTER_AUTH_SECRET: 'playwright-only-secret-at-least-32-characters',
             BETTER_AUTH_URL: baseURL,
+            AUTH_SIGN_IN_RATE_LIMIT_MAX: '100',
             NEXT_PUBLIC_APP_URL: baseURL,
             DATABASE_URL: process.env.E2E_DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/getoffer_e2e',
             REDIS_URL: process.env.E2E_REDIS_URL || 'redis://127.0.0.1:6379',

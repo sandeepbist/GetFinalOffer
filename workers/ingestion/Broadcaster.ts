@@ -30,12 +30,14 @@ export async function syncResumeSearch(payload: SearchPublication) {
         const candidate = await lockCandidate(tx, userId);
         if (!candidate) return false;
         let extractedSkills: ExtractedSkill[];
+        let skillRevision = 0;
         if ("versionId" in payload) {
             if (candidate.resumeUrl !== resumePath(userId, payload.versionId)) return false;
-            const [version] = await tx.select({ extractedSkills: resumes.extractedSkills }).from(resumes)
+            const [version] = await tx.select({ extractedSkills: resumes.extractedSkills, skillRevision: resumes.skillRevision }).from(resumes)
                 .where(and(resumeAttemptCondition(payload), eq(resumes.status, "ready")));
             if (!version) return false;
             extractedSkills = version.extractedSkills ?? [];
+            skillRevision = version.skillRevision;
         } else {
             if (candidate.resumeUrl !== payload.legacyResumeUrl) return false;
             extractedSkills = payload.extractedSkills;
@@ -78,16 +80,16 @@ export async function syncResumeSearch(payload: SearchPublication) {
         }).expire(shadowKey, SEARCH_TTL);
         const results = await pipeline.exec();
         if (!results || results.some(([error]) => error)) throw new Error("Resume search projection failed");
-        return true;
+        return { skillRevision };
     });
     if (!synced) return;
 
-    const jobId = "versionId" in payload ? `graph-resume-${payload.versionId}` : `graph-sync-${userId}`;
+    const jobId = "versionId" in payload ? `graph-resume-${payload.versionId}-${synced.skillRevision}` : `graph-sync-${userId}`;
     await graphSyncQueue.add("sync-candidate-graph", { userId, reason: "resume_ingestion" }, { jobId });
     await SemanticCache.invalidateCandidate(userId);
     if ("versionId" in payload) {
         await db.update(resumes).set({ searchSyncedAt: new Date() }).where(
-            and(resumeAttemptCondition(payload), eq(resumes.status, "ready")),
+            and(resumeAttemptCondition(payload), eq(resumes.status, "ready"), eq(resumes.skillRevision, synced.skillRevision)),
         );
     }
 }

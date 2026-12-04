@@ -156,6 +156,7 @@ export const gfoCandidateResumeVersionsTable = pgTable("gfo_candidate_resume_ver
   attempt: integer("attempt").notNull().default(1),
   extractedSkills: jsonb("extracted_skills").$type<ExtractedSkill[]>(),
   searchSyncedAt: timestamp("search_synced_at"),
+  skillRevision: integer("skill_revision").default(0).notNull(),
 }, (table) => [
   uniqueIndex("candidate_resume_version_idx").on(table.candidateUserId, table.version),
   index("candidate_resume_status_idx").on(table.status, table.searchSyncedAt),

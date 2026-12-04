@@ -3,7 +3,7 @@ import { sendPagerDutyAlert } from "@/lib/alerts/pagerduty";
 import { broadcasterQueue, INGESTION_QUEUE_A, vectorizerQueue } from "@/lib/queue";
 import { redis } from "@/lib/redis";
 
-const extractorQueue = new Queue(INGESTION_QUEUE_A, {
+export const extractorQueue = new Queue(INGESTION_QUEUE_A, {
   connection: redis as unknown as ConnectionOptions,
 });
 const queues = [extractorQueue, vectorizerQueue, broadcasterQueue];

@@ -11,6 +11,7 @@ import { flushGraphMetricsProcessor } from "./graph-metrics-flush-worker";
 import { graphAlertProcessor } from "./graph-alert-worker";
 import { rankGraphProposalsProcessor } from "./graph-proposal-ranker";
 import { runAnalyticsWorker, stopAnalyticsWorker } from "./analytics-worker";
+import { processCandidateDeletions } from "./candidate-deletion-worker";
 import { processInviteEmails } from "./invite-email-worker";
 import { runRetentionProcessor } from "./retention-worker";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
@@ -22,6 +23,7 @@ const GRAPH_ALERT_INTERVAL_MS = 5 * 60 * 1000;
 const GRAPH_PROPOSAL_RANK_INTERVAL_MS = 60 * 60 * 1000;
 const RESUME_RECONCILIATION_INTERVAL_MS = 5 * 1000;
 const INVITE_EMAIL_INTERVAL_MS = 15 * 1000;
+const DELETION_INTERVAL_MS = 60 * 1000;
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN_TIMEOUT_MS = 30 * 1000;
 
@@ -113,6 +115,9 @@ const runResumeReconciliation = () => reconcileResumes().catch((error) => consol
 
 const runInviteEmails = () => processInviteEmails().catch(() => console.error("Invite email queue check failed"));
 
+const runCandidateDeletions = () => processCandidateDeletions().catch(() => console.error("Candidate cleanup check failed"));
+
+runCandidateDeletions();
 runInviteEmails();
 runResumeReconciliation();
 runBatchSync();
@@ -123,6 +128,7 @@ runGraphProposalRanking();
 runRetention();
 
 const timers: NodeJS.Timeout[] = [
+  setInterval(runCandidateDeletions, DELETION_INTERVAL_MS),
   setInterval(runInviteEmails, INVITE_EMAIL_INTERVAL_MS),
   setInterval(runResumeReconciliation, RESUME_RECONCILIATION_INTERVAL_MS),
   setInterval(runBatchSync, SYNC_INTERVAL_MS),

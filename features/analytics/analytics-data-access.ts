@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import db from "@/db";
+import { inArray } from "drizzle-orm";
+import { gfoCandidatesTable } from "@/db/schemas";
 import { gfoSearchLogsTable } from "./analytics-schemas";
 import { redis } from "@/lib/redis";
 import type {
@@ -15,8 +17,13 @@ export async function bufferAnalyticsBatch(
 ): Promise<void> {
   if (events.length === 0) return;
 
-  const serializedEvents = events.map((e) => JSON.stringify(e));
-  await redis.rpush(ANALYTICS_BUFFER_KEY, ...serializedEvents);
+  const ids = [...new Set(events.flatMap((event) => event.eventType === "SEARCH" ? [] : [event.metadata.candidateId]))];
+  const live = ids.length ? await db.select({ id: gfoCandidatesTable.userId }).from(gfoCandidatesTable)
+    .where(inArray(gfoCandidatesTable.userId, ids)) : [];
+  const liveIds = new Set(live.map(({ id }) => id));
+  const serializedEvents = events.flatMap((event) =>
+    event.eventType === "SEARCH" || liveIds.has(event.metadata.candidateId) ? [JSON.stringify(event)] : []);
+  if (serializedEvents.length) await redis.rpush(ANALYTICS_BUFFER_KEY, ...serializedEvents);
 }
 
 export async function pushToDLQ(

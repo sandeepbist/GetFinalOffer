@@ -127,6 +127,13 @@
       "when": 1796418281294,
       "tag": "20261204210441_resume_skill_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796418594351,
+      "tag": "20261204210954_candidate_account_deletion",
+      "breakpoints": true
     }
   ]
 }

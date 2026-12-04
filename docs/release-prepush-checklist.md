@@ -119,6 +119,13 @@ pnpm db:migrate
 2. Set `RESEND_API_KEY` and `EMAIL_FROM` on the worker. Send a fixture invite in staging and check the provider acceptance status in the recruiter dashboard.
 3. Report the fixture invite from the candidate dashboard and verify that it appears in the reviewer dashboard. Block the sender and verify that access to the candidate's email and resume is revoked.
 
+### Candidate data and deletion
+
+1. Apply the account deletion migration and deploy the deletion worker before enabling the account controls.
+2. Verify the worker has Redis and private storage access. Configure the Neo4j connection if candidate graph data exists.
+3. In staging, export a synthetic candidate with a resume and verification file. Open both download links. Delete the account with a current password and confirm other sessions and recruiter reads lose access.
+4. Check the receipt under **Admin → Account Deletions**. The worker waits 130 minutes before purging external data to allow existing signed uploads to expire. After completion, verify the private objects and search projections are gone.
+
 ## 7) Documentation
 
 - [ ] `README.md` reflects current commands and architecture.

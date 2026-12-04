@@ -13,6 +13,7 @@ import { WelcomeBanner } from "./components/WelcomeBanner";
 import { ProfileCard } from "./components/ProfileCard";
 import { ProfileProfessionalForm } from "./components/ProfileProfessionalForm";
 import { InterviewProgressManager } from "./components/InterviewProgressManager";
+import { AccountDataCard } from "./components/AccountDataCard";
 import { ResumeSkillsCard } from "./components/ResumeSkillsCard";
 import { DiscoveryPreferencesCard } from "./components/DiscoveryPreferencesCard";
 import { HideOrganisations } from "./components/HideOrganisations";
@@ -539,6 +540,8 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           />
         </motion.div>
       )}
+
+      <AccountDataCard />
 
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent className="max-w-2xl">

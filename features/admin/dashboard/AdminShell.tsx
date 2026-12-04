@@ -9,6 +9,7 @@ import {
   BarChart3,
   Activity,
   Flag,
+  ShieldCheck,
   Menu,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true },
   { href: "/admin/verification", label: "Verifications", icon: ClipboardCheck },
   { href: "/admin/invite-reports", label: "Invite Reports", icon: Flag },
+  { href: "/admin/account-deletions", label: "Account Deletions", icon: ShieldCheck },
   { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/admin/graph", label: "System", icon: Activity },
 ];

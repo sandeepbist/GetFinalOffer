@@ -478,3 +478,15 @@ export const gfoGraphSyncStateRelations = relations(
     }),
   })
 );
+
+export const gfoCandidateDeletionJobsTable = pgTable("gfo_candidate_deletion_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: text("candidate_id"),
+  resumePaths: jsonb("resume_paths").$type<string[]>().notNull().default([]),
+  verificationPaths: jsonb("verification_paths").$type<string[]>().notNull().default([]),
+  interviewIds: jsonb("interview_ids").$type<string[]>().notNull().default([]),
+  requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  nextAttemptAt: timestamp("next_attempt_at").notNull(),
+  completedAt: timestamp("completed_at"),
+  attempts: integer("attempts").default(0).notNull(),
+}, (table) => [index("gfo_candidate_deletion_due_idx").on(table.nextAttemptAt, table.completedAt)]);

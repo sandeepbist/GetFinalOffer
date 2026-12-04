@@ -12,9 +12,8 @@ import {
     IngestionJobPayload,
     ExtractorOutput,
     ExtractedSkill,
-    EvidenceTypeEnum
+    parseResumeSkills
 } from "./ingestion-dto";
-import { z } from "zod";
 
 const openai = new OpenAI();
 
@@ -69,7 +68,7 @@ async function extractSkillsWithLLM(text: string): Promise<ExtractedSkill[]> {
         Constraints:
         - IGNORE soft skills.
         - IGNORE minor tools (Jira, Trello) unless central to a DevOps role.
-        - Return strictly JSON.`
+        - Return a JSON object with a skills array. Each skill has name, confidence, and evidence drawn from the resume text.`
             },
             { role: "user", content: `Resume Text:\n${cleanText}` }
         ],
@@ -78,32 +77,7 @@ async function extractSkillsWithLLM(text: string): Promise<ExtractedSkill[]> {
         max_tokens: 800,
     });
 
-    const raw = JSON.parse(completion.choices[0].message.content || "{}");
-    if (!raw.skills || !Array.isArray(raw.skills)) return [];
-
-    const validSkills: ExtractedSkill[] = [];
-
-    for (const s of raw.skills) {
-        if (typeof s.name === "string" && typeof s.confidence === "number") {
-
-            let type: z.infer<typeof EvidenceTypeEnum> = "resume_section";
-
-            if (s.confidence >= 0.95) {
-                type = "interview_verified";
-            } else if (s.confidence >= 0.85) {
-                type = "project_description";
-            }
-
-            validSkills.push({
-                name: s.name,
-                confidence: s.confidence,
-                evidence: s.evidence || "Contextual usage",
-                evidenceType: type,
-            });
-        }
-    }
-
-    return validSkills;
+    return parseResumeSkills(JSON.parse(completion.choices[0]?.message.content || "{}"));
 }
 
 export const extractorWorker = new Worker<IngestionJobPayload, ExtractorOutput>(

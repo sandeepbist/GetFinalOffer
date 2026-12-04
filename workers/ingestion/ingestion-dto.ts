@@ -1,12 +1,6 @@
 import { z } from "zod";
 
-export const EvidenceTypeEnum = z.enum([
-    "resume_section",
-    "project_description",
-    "github_code",
-    "interview_verified",
-]);
-
+export const RESUME_EVIDENCE_TYPE = "resume_section";
 
 export const IngestionJobPayloadSchema = z.object({
     userId: z.string().cuid2(),
@@ -17,12 +11,28 @@ export const IngestionJobPayloadSchema = z.object({
 export type IngestionJobPayload = z.infer<typeof IngestionJobPayloadSchema>;
 
 export const ExtractedSkillSchema = z.object({
-    name: z.string(),
+    name: z.string().trim().min(1).max(120),
     confidence: z.number().min(0).max(1),
-    evidence: z.string(),
-    evidenceType: EvidenceTypeEnum,
+    evidence: z.string().trim().max(500),
+    evidenceType: z.literal(RESUME_EVIDENCE_TYPE),
 });
 export type ExtractedSkill = z.infer<typeof ExtractedSkillSchema>;
+
+const ResumeSkillResponse = z.object({ skills: z.array(z.unknown()) });
+
+export function parseResumeSkills(input: unknown): ExtractedSkill[] {
+    const response = ResumeSkillResponse.safeParse(input);
+    if (!response.success) return [];
+
+    return response.data.skills.slice(0, 15).flatMap((skill) => {
+        if (typeof skill !== "object" || skill === null) return [];
+        const parsed = ExtractedSkillSchema.safeParse({
+            ...skill,
+            evidenceType: RESUME_EVIDENCE_TYPE,
+        });
+        return parsed.success ? [parsed.data] : [];
+    });
+}
 
 export const ExtractorOutputSchema = z.object({
     userId: z.string(),

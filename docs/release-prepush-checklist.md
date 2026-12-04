@@ -113,6 +113,12 @@ pnpm db:migrate
 4. Replace all ingestion workers before enabling the new web deployment. Older workers require the legacy job format.
 5. In staging, upload a PDF from the candidate dashboard. Confirm the previous PDF stays available while the replacement processes. Verify that the replacement becomes viewable after processing and that its direct storage URL requires authorization.
 
+### Recruiter outreach
+
+1. Apply the invite migration before deploying the app or workers. The migration consolidates duplicate recruiter–candidate pairs and keeps the most recently resolved response where one exists.
+2. Set `RESEND_API_KEY` and `EMAIL_FROM` on the worker. Send a fixture invite in staging and check the provider acceptance status in the recruiter dashboard.
+3. Report the fixture invite from the candidate dashboard and verify that it appears in the reviewer dashboard. Block the sender and verify that access to the candidate's email and resume is revoked.
+
 ## 7) Documentation
 
 - [ ] `README.md` reflects current commands and architecture.

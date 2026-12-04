@@ -1,5 +1,5 @@
-import { pgTable, text, timestamp } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { relations, sql } from "drizzle-orm";
 
 import { gfoUserTable } from "../auth/auth-schemas";
 import { gfoCandidatesTable } from "../candidate/candidate-schemas";
@@ -73,11 +73,15 @@ export const gfoContactsTable = pgTable("gfo_contacts", {
   candidateUserId: text("candidate_user_id")
     .notNull()
     .references(() => gfoCandidatesTable.userId, { onDelete: "restrict" }),
+  sendingOrganisationId: text("sending_organisation_id"),
   contacter: text("contacter").notNull(),
   contactedAt: timestamp("contacted_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("gfo_contacts_pair_idx").on(table.recruiterUserId, table.candidateUserId),
+  index("gfo_contacts_rate_idx").on(table.sendingOrganisationId, table.contactedAt),
+]);
 
 export const gfoContactDetailsTable = pgTable("gfo_contact_details", {
   id: text("id")
@@ -88,10 +92,20 @@ export const gfoContactDetailsTable = pgTable("gfo_contact_details", {
     .references(() => gfoContactsTable.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("pending"),
 
+  blockedAt: timestamp("blocked_at"),
+  reportedAt: timestamp("reported_at"),
+  emailState: text("email_state", { enum: ["queued", "accepted", "failed", "cancelled"] }),
+  emailAttempts: integer("email_attempts").default(0).notNull(),
+  nextEmailAttemptAt: timestamp("next_email_attempt_at"),
+  emailProviderId: text("email_provider_id"),
   notes: text("notes"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("gfo_contact_details_contact_idx").on(table.contactId),
+  index("gfo_contact_details_email_queue_idx").on(table.nextEmailAttemptAt)
+    .where(sql`${table.emailState} = 'queued'`),
+]);
 
 export const gfoContactsRelations = relations(gfoContactsTable, ({ one }) => ({
   recruiter: one(gfoRecruitersTable, {
@@ -114,3 +128,26 @@ export const gfoContactDetailsRelations = relations(gfoContactDetailsTable, ({ o
     references: [gfoContactsTable.id],
   }),
 }));
+
+export const gfoJobOpeningsTable = pgTable("gfo_job_openings", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  organisationId: text("organisation_id").notNull()
+    .references(() => gfoPartnerOrganisationsTable.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  requirements: text("requirements").default("").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [index("gfo_job_openings_org_idx").on(table.organisationId, table.createdAt)]);
+
+
+export const gfoOpeningShortlistTable = pgTable("gfo_opening_shortlist", {
+  openingId: text("opening_id").notNull()
+    .references(() => gfoJobOpeningsTable.id, { onDelete: "cascade" }),
+  candidateId: text("candidate_id").notNull()
+    .references(() => gfoCandidatesTable.userId, { onDelete: "cascade" }),
+  assigneeId: text("assignee_id").references(() => gfoRecruitersTable.userId, { onDelete: "set null" }),
+  status: text("status", { enum: ["shortlisted", "contacted", "interviewing", "closed"] }).default("shortlisted").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.openingId, table.candidateId] }),
+  index("gfo_opening_shortlist_candidate_idx").on(table.candidateId),
+]);

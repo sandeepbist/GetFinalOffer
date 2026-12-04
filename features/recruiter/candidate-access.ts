@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, notExists, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db from "@/db";
 import {
@@ -27,13 +27,16 @@ export async function getRecruiterViewer(userId: string) {
 export type RecruiterViewer = NonNullable<Awaited<ReturnType<typeof getRecruiterViewer>>>;
 
 export function candidateVisibleToOrganisation(organisationId: string) {
-  return notExists(
-    db.select({ id: gfoCandidateHiddenOrganisationsTable.id })
-      .from(gfoCandidateHiddenOrganisationsTable)
-      .where(and(
-        eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, gfoCandidatesTable.userId),
-        eq(gfoCandidateHiddenOrganisationsTable.organisationId, organisationId),
-      ))
+  return and(
+    eq(gfoCandidatesTable.discoverable, true),
+    notExists(
+      db.select({ id: gfoCandidateHiddenOrganisationsTable.id })
+        .from(gfoCandidateHiddenOrganisationsTable)
+        .where(and(
+          eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, gfoCandidatesTable.userId),
+          eq(gfoCandidateHiddenOrganisationsTable.organisationId, organisationId),
+        )),
+    ),
   );
 }
 
@@ -52,12 +55,18 @@ export async function getVisibleCandidateContactDetails(
         eq(gfoContactsTable.candidateUserId, gfoCandidatesTable.userId),
         eq(gfoContactsTable.contacter, "recruiter"),
         eq(gfoContactDetailsTable.status, "accepted"),
+        isNull(gfoContactDetailsTable.blockedAt),
       ))
   );
 
   return db
     .select({
       id: gfoCandidatesTable.userId,
+      preferences: {
+        targetRoles: gfoCandidatesTable.targetRoles,
+        workPreference: gfoCandidatesTable.workPreference,
+        availability: gfoCandidatesTable.availability,
+      },
       email: sql<string>`case when ${acceptedInvite} then ${gfoUserTable.email} else '' end`,
       resumeUrl: sql<string>`case when ${acceptedInvite} then ${gfoCandidatesTable.resumeUrl} else '' end`,
     })

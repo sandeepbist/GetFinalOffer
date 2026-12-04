@@ -13,6 +13,7 @@ import { WelcomeBanner } from "./components/WelcomeBanner";
 import { ProfileCard } from "./components/ProfileCard";
 import { ProfileProfessionalForm } from "./components/ProfileProfessionalForm";
 import { InterviewProgressManager } from "./components/InterviewProgressManager";
+import { DiscoveryPreferencesCard } from "./components/DiscoveryPreferencesCard";
 import { HideOrganisations } from "./components/HideOrganisations";
 import { authClient } from "@/lib/auth/auth-client";
 import {
@@ -37,7 +38,7 @@ import type {
   CandidateProfileSummaryDTO,
   InterviewProgressEntryDTO,
 } from "@/features/candidate/candidate-dto";
-import type { CandidateInviteDTO } from "@/features/contacts/contact-dto";
+import type { CandidateInviteDTO, InviteAction } from "@/features/contacts/contact-dto";
 import type { CompanyDTO } from "./components/SingleCompanySelect";
 import type { SkillDTO } from "./components/SkillMultiSelect";
 import type { InterviewProgress } from "./components/InterviewProgressItem";
@@ -200,10 +201,16 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
     }
   };
 
-  const handleInviteResponse = async (id: string, status: "accepted" | "rejected") => {
+  const handleInviteResponse = async (id: string, status: InviteAction) => {
     const ok = await respondToInvite(id, status);
     if (ok) {
-      toast.success(`Invite ${status}`);
+      const messages: Record<InviteAction, string> = {
+        accepted: "Invite accepted",
+        rejected: "Invite declined",
+        blocked: "Recruiter blocked",
+        reported: "Report submitted",
+      };
+      toast.success(messages[status]);
       refreshData();
     } else {
       toast.error("Failed to update status");
@@ -412,39 +419,59 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                       </p>
                     </div>
 
-                    {invite.status === "pending" ? (
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Decline invitation from ${invite.recruiterName}`}
-                          className="text-text-muted hover:text-destructive hover:bg-destructive/10"
-                          onClick={() =>
-                            handleInviteResponse(invite.id, "rejected")
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {invite.status === "pending" ? (
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Decline invitation from ${invite.recruiterName}`}
+                            className="text-text-muted hover:text-destructive hover:bg-destructive/10"
+                            onClick={() =>
+                              handleInviteResponse(invite.id, "rejected")
+                            }
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            aria-label={`Accept invitation from ${invite.recruiterName}`}
+                            className="min-w-[92px]"
+                            onClick={() =>
+                              handleInviteResponse(invite.id, "accepted")
+                            }
+                          >
+                            <Check className="w-4 h-4 mr-2" /> Accept
+                          </Button>
+                        </div>
+                      ) : (
+                        <Badge
+                          variant={
+                            invite.status === "accepted" ? "default" : "destructive"
                           }
                         >
-                          <X className="w-4 h-4" />
+                          {invite.blocked ? "blocked" : invite.status}
+                        </Badge>
+                      )}
+                      {!invite.blocked && (
+                        <Button variant="outline" size="sm"
+                          aria-label={`Block ${invite.recruiterName}`}
+                          onClick={() => {
+                            if (window.confirm(`Block ${invite.recruiterName} and revoke their access to your contact details?`)) {
+                              void handleInviteResponse(invite.id, "blocked");
+                            }
+                          }}>
+                          Block
                         </Button>
-                        <Button
-                          size="sm"
-                          aria-label={`Accept invitation from ${invite.recruiterName}`}
-                          className="min-w-[92px]"
-                          onClick={() =>
-                            handleInviteResponse(invite.id, "accepted")
-                          }
-                        >
-                          <Check className="w-4 h-4 mr-2" /> Accept
+                      )}
+                      {!invite.reported && (
+                        <Button variant="ghost" size="sm"
+                          aria-label={`Report ${invite.recruiterName}`}
+                          onClick={() => void handleInviteResponse(invite.id, "reported")}>
+                          Report
                         </Button>
-                      </div>
-                    ) : (
-                      <Badge
-                        variant={
-                          invite.status === "accepted" ? "default" : "destructive"
-                        }
-                      >
-                        {invite.status}
-                      </Badge>
-                    )}
+                      )}
+                    </div>
                   </motion.div>
                 ))}
               </CardContent>
@@ -471,7 +498,13 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-6"
         >
+          <DiscoveryPreferencesCard
+            name={user.name}
+            title={profile.professionalTitle}
+            location={profile.location}
+          />
           <HideOrganisations
             partnerOrgs={partnerOrgs}
             hiddenOrgs={hiddenOrgs}

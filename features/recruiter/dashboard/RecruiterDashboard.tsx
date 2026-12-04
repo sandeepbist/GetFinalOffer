@@ -217,6 +217,9 @@ export default function RecruiterDashboard({ user }: { user: TUserAuth }) {
                   Open Candidate Search <ArrowRight className="ml-2 h-4 w-4" />
                 </Link>
               </Button>
+              <Button asChild variant="outline">
+                <Link href="/recruiter/openings">Job openings</Link>
+              </Button>
             </CardContent>
           </Card>
 
@@ -281,6 +284,16 @@ export default function RecruiterDashboard({ user }: { user: TUserAuth }) {
                           {new Date(contact.contactedAt).toLocaleDateString()}
                         </span>
                         {getStatusBadge(contact.status)}
+                        {contact.emailState && (
+                          <span className="text-xs text-text-muted">
+                            {{
+                              queued: "Email queued",
+                              accepted: "Email accepted by provider",
+                              failed: "Email failed",
+                              cancelled: "Email cancelled",
+                            }[contact.emailState]}
+                          </span>
+                        )}
                       </div>
                     </motion.div>
                   ))}

@@ -75,6 +75,7 @@ async function toSearchResponse(
                 profilePreview: candidate.profilePreview && {
                     ...candidate.profilePreview,
                     email: email ?? "",
+                    preferences: contact?.preferences,
                     resumeUrl: resumeUrl ?? "",
                 },
             };

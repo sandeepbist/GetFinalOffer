@@ -103,6 +103,7 @@ export async function GET(
     yearsExperience: cand.yearsExperience,
     location: cand.location,
     bio: cand.bio ?? "",
+    preferences: contact.preferences,
     resumeUrl: recruiterResumeDownloadUrl(userId, contact.resumeUrl),
     verificationStatus: cand.verificationStatus as VerificationStatus,
     skillIds: skillRows.map((r) => r.skillId),

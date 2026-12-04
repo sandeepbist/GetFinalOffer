@@ -88,7 +88,7 @@ export function HideOrganisations({
                 <div className="flex items-center gap-3 text-text-muted">
                   <Eye className="w-5 h-5 opacity-50" />
                   <span className="text-sm font-medium">
-                    Your profile is visible to all partner organisations.
+                    Your organisation blocklist is empty.
                   </span>
                 </div>
               </div>

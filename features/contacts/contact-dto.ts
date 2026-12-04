@@ -10,11 +10,14 @@ export interface ContactCreateResponse {
 
 export type ContactStatus = "pending" | "accepted" | "rejected";
 
+export type InviteAction = Exclude<ContactStatus, "pending"> | "blocked" | "reported";
+
 export interface RecruiterContactDTO {
   id: string;
   candidateId: string;
   candidateName: string;
   candidateTitle: string;
+  emailState?: "queued" | "accepted" | "failed" | "cancelled" | null;
   status: ContactStatus;
   contactedAt: string;
 }
@@ -22,6 +25,8 @@ export interface RecruiterContactDTO {
 export interface CandidateInviteDTO {
   id: string;
   recruiterName: string;
+  blocked?: boolean;
+  reported?: boolean;
   organisationName: string;
   status: ContactStatus;
   contactedAt: string;

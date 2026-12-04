@@ -1,130 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
 import db from "@/db";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { notifyCandidateInvite } from "@/lib/email";
-import { gfoUserTable } from "@/features/auth/auth-schemas";
-import {
-  gfoContactsTable,
-  gfoContactDetailsTable,
-  gfoRecruitersTable,
-  gfoPartnerOrganisationsTable,
-} from "@/features/recruiter/recruiter-schemas";
-import { gfoCandidatesTable } from "@/features/candidate/candidate-schemas";
-import {
-  candidateVisibleToOrganisation,
-  getRecruiterViewer,
-} from "@/features/recruiter/candidate-access";
+import { gfoCandidatesTable, gfoContactsTable } from "@/db/schemas";
+import { createRecruiterInvite, updateCandidateInvite } from "@/features/contacts/invite-store";
+import { candidateVisibleToOrganisation, getRecruiterViewer } from "@/features/recruiter/candidate-access";
+
+const inviteInput = z.object({ candidateUserId: z.string().min(1).max(128) }).strict();
+const responseInput = z.object({
+  contactId: z.string().min(1).max(128),
+  status: z.enum(["accepted", "rejected", "blocked", "reported"]),
+}).strict();
+const privateHeaders = { "Cache-Control": "private, no-store" };
 
 export async function POST(req: NextRequest) {
-  let user;
-  try {
-    user = await getCurrentUser();
-  } catch {
-    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
-  }
-
+  const user = await getCurrentUser().catch(() => null);
+  if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   if (user.role !== "recruiter") {
-    return NextResponse.json(
-      { success: false, error: "Only recruiters can send invites" },
-      { status: 403 }
-    );
+    return NextResponse.json({ success: false, error: "Only recruiters can send invites" }, { status: 403 });
   }
 
-  // The role string alone is not authority: a real recruiter row for this
-  // user is required (it carries the organisation the stealth check uses).
-  const [recruiter] = await db
-    .select({
-      organisationId: gfoRecruitersTable.organisationId,
-      organisationName: gfoPartnerOrganisationsTable.name,
-    })
-    .from(gfoRecruitersTable)
-    .leftJoin(
-      gfoPartnerOrganisationsTable,
-      eq(gfoPartnerOrganisationsTable.id, gfoRecruitersTable.organisationId)
-    )
-    .innerJoin(gfoUserTable, eq(gfoUserTable.id, gfoRecruitersTable.userId))
-    .where(and(eq(gfoRecruitersTable.userId, user.id), eq(gfoUserTable.role, "recruiter")));
-
-  if (!recruiter) {
-    return NextResponse.json(
-      { success: false, error: "Only recruiters can send invites" },
-      { status: 403 }
-    );
+  const body = inviteInput.safeParse(await req.json().catch(() => null));
+  if (!body.success) return NextResponse.json({ success: false, error: "Invalid candidate ID" }, { status: 400 });
+  const result = await createRecruiterInvite(user.id, body.data.candidateUserId);
+  switch (result) {
+    case "forbidden":
+      return NextResponse.json({ success: false, error: "Only recruiters can send invites" }, { status: 403 });
+    case "hidden":
+      return NextResponse.json({ success: false, error: "Candidate not found" }, { status: 404 });
+    case "limited":
+      return NextResponse.json({ success: false, error: "Your organisation reached its daily invite limit" }, { status: 429 });
+    default:
+      return NextResponse.json({ success: true, alreadyInvited: result === "existing" });
   }
-
-  const { candidateUserId } = (await req.json()) as { candidateUserId: string };
-  if (!candidateUserId || typeof candidateUserId !== "string") {
-    return NextResponse.json({ success: false, error: "Missing candidateUserId" }, { status: 400 });
-  }
-
-  const [candidate] = await db
-    .select({ userId: gfoCandidatesTable.userId })
-    .from(gfoCandidatesTable)
-    .where(and(
-      eq(gfoCandidatesTable.userId, candidateUserId),
-      candidateVisibleToOrganisation(recruiter.organisationId),
-    ))
-    .limit(1);
-
-  if (!candidate) {
-    return NextResponse.json({ success: false, error: "Candidate not found" }, { status: 404 });
-  }
-
-  const [existing] = await db
-    .select({ id: gfoContactsTable.id })
-    .from(gfoContactsTable)
-    .where(
-      and(
-        eq(gfoContactsTable.recruiterUserId, user.id),
-        eq(gfoContactsTable.candidateUserId, candidateUserId)
-      )
-    )
-    .limit(1);
-
-  if (existing) {
-    return NextResponse.json({ success: true, alreadyInvited: true }, { status: 200 });
-  }
-
-  await db.transaction(async (tx) => {
-    const [newContact] = await tx
-      .insert(gfoContactsTable)
-      .values({
-        recruiterUserId: user.id,
-        candidateUserId: candidateUserId,
-        contacter: "recruiter",
-      })
-      .returning();
-
-    await tx.insert(gfoContactDetailsTable).values({
-      contactId: newContact.id,
-      status: "pending",
-    });
-  });
-
-  // Notify after commit; email failures never fail the invite.
-  try {
-    const [candidateUser] = await db
-      .select({
-        email: gfoUserTable.email,
-        name: gfoUserTable.name,
-      })
-      .from(gfoUserTable)
-      .where(eq(gfoUserTable.id, candidateUserId));
-
-    if (candidateUser?.email) {
-      await notifyCandidateInvite({
-        candidateEmail: candidateUser.email,
-        candidateName: candidateUser.name,
-        recruiterName: user.name,
-        organisationName: recruiter.organisationName ?? null,
-      });
-    }
-  } catch {
-    // Notification is best-effort by design.
-  }
-
-  return NextResponse.json({ success: true, alreadyInvited: false }, { status: 200 });
 }
 
 export async function GET() {
@@ -168,10 +77,11 @@ export async function GET() {
       candidateName: c.candidate.user.name,
       candidateTitle: c.candidate.professionalTitle || "No Title",
       status: c.details?.status || "pending",
+      emailState: c.details?.emailState ?? null,
       contactedAt: c.contactedAt.toISOString(),
     }));
 
-    return NextResponse.json(dto, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json(dto, { headers: privateHeaders });
   }
 
   if (role === "candidate") {
@@ -191,62 +101,27 @@ export async function GET() {
       recruiterName: c.recruiter.user.name,
       organisationName: c.recruiter.organisation.name,
       status: c.details?.status || "pending",
+      blocked: Boolean(c.details?.blockedAt),
+      reported: Boolean(c.details?.reportedAt),
       contactedAt: c.contactedAt.toISOString(),
     }));
 
-    return NextResponse.json(dto);
+    return NextResponse.json(dto, { headers: privateHeaders });
   }
 
   return NextResponse.json({ error: "Invalid role" }, { status: 403 });
 }
 
 export async function PATCH(req: NextRequest) {
-  let user;
-  try {
-    user = await getCurrentUser();
-  } catch {
-    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const user = await getCurrentUser().catch(() => null);
+  if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   if (user.role !== "candidate") {
     return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
   }
 
-  const { contactId, status } = (await req.json()) as {
-    contactId: string;
-    status: string;
-  };
-
-  if (!contactId || typeof contactId !== "string") {
-    return NextResponse.json({ success: false, error: "Missing contactId" }, { status: 400 });
-  }
-
-  if (!["accepted", "rejected"].includes(status)) {
-    return NextResponse.json({ success: false, error: "Invalid status" }, { status: 400 });
-  }
-
-  const [contact] = await db
-    .select()
-    .from(gfoContactsTable)
-    .where(eq(gfoContactsTable.id, contactId))
-    .limit(1);
-
-  if (!contact) {
-    return NextResponse.json({ success: false, error: "Contact not found" }, { status: 404 });
-  }
-
-  if (contact.candidateUserId !== user.id) {
-    return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
-  }
-
-  const [updated] = await db
-    .update(gfoContactDetailsTable)
-    .set({ status: status })
-    .where(eq(gfoContactDetailsTable.contactId, contactId))
-    .returning();
-
-  if (!updated) {
-    return NextResponse.json({ success: false, error: "Update failed" }, { status: 500 });
-  }
-
+  const body = responseInput.safeParse(await req.json().catch(() => null));
+  if (!body.success) return NextResponse.json({ success: false, error: "Invalid invite update" }, { status: 400 });
+  const updated = await updateCandidateInvite(user.id, body.data.contactId, body.data.status);
+  if (!updated) return NextResponse.json({ success: false, error: "Invite unavailable" }, { status: 404 });
   return NextResponse.json({ success: true });
 }

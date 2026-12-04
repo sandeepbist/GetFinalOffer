@@ -129,6 +129,11 @@ export const gfoCandidatesTable = pgTable("gfo_candidates", {
     .default("unverified")
     .notNull(),
 
+  discoverable: boolean("discoverable").default(true).notNull(),
+  targetRoles: text("target_roles").default("").notNull(),
+  workPreference: text("work_preference", { enum: ["any", "remote", "hybrid", "onsite"] }).default("any").notNull(),
+  availability: text("availability", { enum: ["unspecified", "available", "exploring"] }).default("unspecified").notNull(),
+
   verifiedBoost: boolean("verified_boost").default(false).notNull(),
 
   verificationRequestedAt: timestamp("verification_requested_at"),

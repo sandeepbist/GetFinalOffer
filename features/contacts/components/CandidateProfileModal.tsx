@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,7 +15,8 @@ import { sendInvite } from "@/features/contacts/contact-use-cases";
 import { trackProfileView } from "@/features/analytics/analytics-use-cases";
 import { invalidateCache } from "@/hooks/use-cached-fetch";
 import { useSession } from "@/lib/auth/auth-client";
-import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
+import { availabilityOptions, workPreferences } from "@/features/candidate/discovery-preferences";
+import type { CandidateProfilePreviewDTO, CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
 
 interface Props {
   candidate: CandidateSummaryDTO;
@@ -22,7 +24,7 @@ interface Props {
   onClose: () => void;
 }
 
-function buildFallbackPreview(candidate: CandidateSummaryDTO) {
+function buildFallbackPreview(candidate: CandidateSummaryDTO): CandidateProfilePreviewDTO {
   return {
     id: candidate.id,
     name: candidate.name,
@@ -216,7 +218,17 @@ export function CandidateProfileModal({ candidate, open, onClose }: Props) {
           </section>
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-border/75 bg-highlight px-6 py-4">
+        {profile.preferences && (
+          <div className="space-y-1 border-t border-border px-6 py-3 text-sm">
+            {profile.preferences.targetRoles && <p>Target roles · {profile.preferences.targetRoles}</p>}
+            {profile.preferences.workPreference !== "any" && <p>{workPreferences[profile.preferences.workPreference]}</p>}
+            {profile.preferences.availability !== "unspecified" && <p>{availabilityOptions[profile.preferences.availability]}</p>}
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border/75 bg-highlight px-6 py-4">
+          <Button asChild variant="outline">
+            <Link href={`/recruiter/openings?candidate=${encodeURIComponent(candidate.id)}`}>Add to shortlist</Link>
+          </Button>
           {profile.resumeUrl && (
             <Button asChild variant="outline">
               <a href={profile.resumeUrl}>Download resume</a>

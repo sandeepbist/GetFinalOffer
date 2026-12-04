@@ -73,9 +73,12 @@ function localUrl(key: string, protocols: string[], path?: string): string {
 }
 
 async function prepareReranker(): Promise<boolean> {
-  const { env } = await import("@xenova/transformers");
   const model = process.env.RERANKER_MODEL || "Xenova/ms-marco-MiniLM-L-6-v2";
   if (!/^[\w-]+\/[\w.-]+$/.test(model)) throw new Error("RERANKER_MODEL must be a repository ID");
+
+  const runtime = await import("@xenova/transformers").catch(() => null);
+  if (!runtime) return false;
+  const { env } = runtime;
 
   const cache = resolve(process.env.SEARCH_EVAL_MODEL_CACHE || env.cacheDir);
   const files = ["config.json", "tokenizer_config.json", "tokenizer.json", "onnx/model_quantized.onnx"];

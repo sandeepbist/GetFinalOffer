@@ -13,8 +13,6 @@ import type {
   CandidateProfileSummaryDTO,
 } from "@/features/candidate/candidate-dto";
 import { VerificationStatus } from "@/features/candidate/dashboard/components/VerifyCallout";
-import { supabase } from "@/lib/supabase";
-import { enqueueResumeIngestionFlow } from "@/lib/queue";
 import { queueProfileSync } from "@/lib/sync-buffer";
 import { queueGraphSync } from "@/lib/graph/sync";
 import { SemanticCache } from "@/lib/semantic-cache";
@@ -23,31 +21,11 @@ import { CandidateWriteError, replaceCandidateProgress, saveCandidateProfile } f
 import { removeVerificationDocs } from "@/lib/verification-storage";
 import { createResumeSignedUrl } from "@/lib/resume-storage";
 import { ApiErrors, successResponse } from "@/features/common/api/response";
-import { validateFile } from "@/features/common/api/file-validation";
 import {
   candidateProfileSchema,
-  candidateProfileUpdateSchema,
   interviewProgressEntrySchema,
   zodFieldErrors,
 } from "@/features/common/api/validation";
-
-async function handleResumeUpload(userId: string, file: File) {
-  const filename = `${userId}-${Date.now()}-${file.name.replace(
-    /[^a-zA-Z0-9.-]/g,
-    ""
-  )}`;
-  const { error: uploadError } = await supabase.storage
-    .from("Resume")
-    .upload(filename, file, { cacheControl: "3600", upsert: false });
-
-  if (uploadError) throw new Error(`Storage Error: ${uploadError.message}`);
-
-  // Store the bare storage path; readable links are minted per request via
-  // createResumeSignedUrl so no long-lived public URL ever exists. The whole
-  // extraction -> vectorization -> broadcast chain is enqueued as one atomic
-  // BullMQ flow.
-  return filename;
-}
 
 export async function GET() {
   const { userId, error } = await requireCandidate();
@@ -96,7 +74,7 @@ export async function GET() {
     verificationStatus: candidate.verificationStatus as VerificationStatus,
     // The owner sees a short-lived readable link; the stored value is the
     // private storage path, never a permanent public URL.
-    resumeUrl: (await createResumeSignedUrl(candidate.resumeUrl)) ?? candidate.resumeUrl,
+    resumeUrl: (await createResumeSignedUrl(candidate.resumeUrl)) ?? "",
     skillIds: skillRows.map((r) => r.skillId),
     skills: skillRows.map((r) => r.name),
     hiddenOrganisationIds: hiddenRows.map((r) => r.organisationId),
@@ -131,33 +109,13 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireCandidate();
   if (error) return error;
 
-  const form = await req.formData().catch(() => null);
-  if (!form) return ApiErrors.badRequest("Request body must be multipart form data");
-  let rawProfile: unknown;
-  try {
-    rawProfile = JSON.parse(form.get("profile")?.toString() || "{}");
-  } catch {
-    return ApiErrors.badRequest("profile must be valid JSON");
-  }
-  const parsed = candidateProfileSchema.safeParse(rawProfile);
+  const parsed = candidateProfileSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return ApiErrors.validationError(zodFieldErrors(parsed.error));
 
-  const resumeFile = form.get("resume");
-  if (!(resumeFile instanceof File)) return ApiErrors.badRequest("Resume file is required");
-  const validation = await validateFile(resumeFile);
-  if (!validation.valid) return ApiErrors.badRequest(validation.error || "Invalid file");
-
   try {
-    const resumeUrl = await handleResumeUpload(userId, resumeFile);
-    try {
-      await saveCandidateProfile(userId, parsed.data, resumeUrl);
-    } catch (error) {
-      await supabase.storage.from("Resume").remove([resumeUrl]).catch(console.error);
-      throw error;
-    }
+    await saveCandidateProfile(userId, parsed.data);
     syncProfile(userId);
-    await enqueueResumeIngestionFlow({ userId, resumeUrl, bio: parsed.data.bio });
-    return successResponse(undefined, "Profile created. Resume processing in background.");
+    return successResponse(undefined, "Profile created");
   } catch (error) {
     return writeError(error, "Failed to create profile");
   }
@@ -171,24 +129,6 @@ const progressSchema = z.object({
 export async function PATCH(req: NextRequest) {
   const { userId, error } = await requireCandidate();
   if (error) return error;
-
-  if (req.headers.get("content-type")?.includes("multipart/form-data")) {
-    try {
-      const form = await req.formData();
-      const file = form.get("resume");
-      if (!(file instanceof File)) return ApiErrors.badRequest("Resume file is required");
-      const validation = await validateFile(file);
-      if (!validation.valid) return ApiErrors.badRequest(validation.error || "Invalid file");
-      const [candidate] = await db.select().from(gfoCandidatesTable).where(eq(gfoCandidatesTable.userId, userId));
-      if (!candidate) return ApiErrors.notFound("Candidate profile");
-      const resumeUrl = await handleResumeUpload(userId, file);
-      await db.update(gfoCandidatesTable).set({ resumeUrl }).where(eq(gfoCandidatesTable.userId, userId));
-      await enqueueResumeIngestionFlow({ userId, resumeUrl, bio: candidate.bio || "" });
-      return successResponse({ resumeUrl }, "Resume uploaded successfully");
-    } catch (error) {
-      return writeError(error, "Failed to upload resume");
-    }
-  }
 
   const parsed = progressSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return ApiErrors.validationError(zodFieldErrors(parsed.error));
@@ -208,7 +148,7 @@ export async function PUT(req: NextRequest) {
   const { userId, error } = await requireCandidate();
   if (error) return error;
 
-  const parsed = candidateProfileUpdateSchema.omit({ resumeUrl: true, interviewProgress: true })
+  const parsed = candidateProfileSchema.omit({ interviewProgress: true })
     .safeParse(await req.json().catch(() => null));
   if (!parsed.success) return ApiErrors.validationError(zodFieldErrors(parsed.error));
 

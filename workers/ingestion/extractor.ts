@@ -1,13 +1,16 @@
-import { Worker, Job, type ConnectionOptions } from "bullmq";
+import { Worker, Job, UnrecoverableError, type ConnectionOptions } from "bullmq";
 import OpenAI from "openai";
 import db from "@/db";
-import { gfoSkillsLibraryTable } from "@/db/schemas";
-import { sql } from "drizzle-orm";
+import { gfoCandidatesTable, gfoSkillsLibraryTable } from "@/db/schemas";
+import { eq, sql } from "drizzle-orm";
 import { supabase } from "@/lib/supabase";
 import { extractTextFromPDF } from "@/lib/pdf";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { redis } from "@/lib/redis";
 import { getWorkerDrainDelaySeconds } from "@/lib/worker-config";
+import { getResumeStoragePath, InvalidResumeFile, readUploadedResume } from "@/lib/resume-storage";
+import { resumePath, type ResumeAttempt } from "@/features/candidate/resume-versions";
+import { startResumeAttempt } from "./resume-publication";
 import {
     IngestionJobPayload,
     ExtractorOutput,
@@ -36,16 +39,11 @@ async function normalizeSkill(rawName: string): Promise<string> {
 }
 
 async function fetchResumeBuffer(resumeUrl: string): Promise<Buffer> {
-    if (resumeUrl.startsWith("http")) {
-        const response = await fetch(resumeUrl);
-        if (!response.ok) throw new Error(`Failed to fetch PDF (HTTP ${response.status})`);
-        return Buffer.from(await response.arrayBuffer());
-    }
-
-    // Bare storage path: read from the Resume bucket with the service role.
+    const path = getResumeStoragePath(resumeUrl);
+    if (!path) throw new UnrecoverableError("Legacy resume is outside the Resume bucket");
     const { data, error } = await supabase.storage
         .from("Resume")
-        .download(resumeUrl);
+        .download(path);
     if (error || !data) throw new Error(`Failed to download resume: ${error?.message}`);
     return Buffer.from(await data.arrayBuffer());
 }
@@ -80,19 +78,43 @@ async function extractSkillsWithLLM(text: string): Promise<ExtractedSkill[]> {
     return parseResumeSkills(JSON.parse(completion.choices[0]?.message.content || "{}"));
 }
 
-export const extractorWorker = new Worker<IngestionJobPayload, ExtractorOutput>(
+type ExtractionJob = IngestionJobPayload | ResumeAttempt;
+
+export const extractorWorker = new Worker<ExtractionJob, ExtractorOutput>(
     "ingestion-extractor",
-    async (job: Job<IngestionJobPayload>) => {
-        const { userId, resumeUrl, bio } = job.data;
+    async (job: Job<ExtractionJob>) => {
+        const payload = job.data;
+        let buffer: Buffer;
+        let bio: string | null | undefined;
+        let legacyResumeUrl: string | undefined;
+        if ("versionId" in payload) {
+            const pending = await startResumeAttempt(payload);
+            if (!pending) throw new UnrecoverableError("Resume version is no longer pending");
+            bio = pending.bio;
+            try {
+                buffer = await readUploadedResume(resumePath(payload.userId, payload.versionId), pending.sizeBytes);
+            } catch (error) {
+                if (error instanceof InvalidResumeFile) throw new UnrecoverableError(error.message);
+                throw error;
+            }
+        } else {
+            const [candidate] = await db.select({ resumeUrl: gfoCandidatesTable.resumeUrl }).from(gfoCandidatesTable)
+                .where(eq(gfoCandidatesTable.userId, payload.userId));
+            if (candidate?.resumeUrl !== payload.resumeUrl) {
+                throw new UnrecoverableError("Legacy resume is no longer active");
+            }
+            legacyResumeUrl = payload.resumeUrl;
+            bio = payload.bio;
+            buffer = await fetchResumeBuffer(payload.resumeUrl);
+        }
 
-        // resumeUrl is either a bare storage path (current format) or a
-        // legacy public URL; download the former from the private bucket.
-        const buffer = await fetchResumeBuffer(resumeUrl);
+        const pdfText = await extractTextFromPDF(buffer).catch(() => {
+            throw new UnrecoverableError("Could not parse resume PDF");
+        });
+        if (!pdfText) throw new UnrecoverableError("Resume PDF has no readable text");
+        const fullText = `Bio: ${bio || ""}\n\n${pdfText}`;
 
-        let fullText = await extractTextFromPDF(buffer);
-        fullText = `Bio: ${bio || ""}\n\n${fullText}`;
-
-        const rawSkills = await extractSkillsWithLLM(fullText);
+        const rawSkills = await extractSkillsWithLLM(pdfText);
 
         const normalizedSkills: ExtractedSkill[] = [];
         for (const skill of rawSkills) {
@@ -117,7 +139,8 @@ export const extractorWorker = new Worker<IngestionJobPayload, ExtractorOutput>(
         }).createDocuments([fullText]);
 
         return {
-            userId,
+            userId: payload.userId,
+            legacyResumeUrl,
             fullText,
             extractedSkills: normalizedSkills,
             rawChunks: docs.map((d) => d.pageContent),

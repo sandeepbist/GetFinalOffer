@@ -92,6 +92,13 @@
       "when": 1796342460000,
       "tag": "20261204000100_auth_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796407316892,
+      "tag": "20261204180156_resume_versions",
+      "breakpoints": true
     }
   ]
 }

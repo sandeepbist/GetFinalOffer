@@ -1,16 +1,8 @@
 import { graphSyncQueue } from "@/lib/queue";
 
-export interface GraphSyncExtractedSkill {
-  name: string;
-  confidence: number;
-  evidence?: string;
-  evidenceType?: string;
-}
-
 export interface GraphSyncJobPayload {
   userId: string;
   reason: "candidate_profile_update" | "resume_ingestion" | "manual";
-  extractedSkills?: GraphSyncExtractedSkill[];
 }
 
 export async function queueGraphSync(payload: GraphSyncJobPayload): Promise<void> {

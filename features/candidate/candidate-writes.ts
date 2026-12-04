@@ -66,11 +66,10 @@ export async function saveCandidateProfile(
   userId: string,
   { skillIds, interviewProgress, ...profile }: Omit<CandidateProfileInput, "interviewProgress"> &
     Partial<Pick<CandidateProfileInput, "interviewProgress">>,
-  resumeUrl?: string,
 ) {
   await db.transaction(async (tx) => {
-    await tx.insert(candidates).values({ userId, ...profile, resumeUrl: resumeUrl ?? "" })
-      .onConflictDoUpdate({ target: candidates.userId, set: { ...profile, resumeUrl, updatedAt: new Date() } });
+    await tx.insert(candidates).values({ userId, ...profile, resumeUrl: "" })
+      .onConflictDoUpdate({ target: candidates.userId, set: { ...profile, updatedAt: new Date() } });
 
     const ids = [...new Set(skillIds)];
     if (ids.length) {

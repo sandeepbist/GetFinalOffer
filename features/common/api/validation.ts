@@ -54,14 +54,9 @@ export const candidateProfileSchema = z.object({
         .default([]),
 });
 
-export const candidateProfileUpdateSchema = candidateProfileSchema.extend({
-    resumeUrl: z.string().url().optional(),
-});
-
 export type PaginationParams = z.infer<typeof paginationSchema>;
 export type CandidateSearchParams = z.infer<typeof candidateSearchSchema>;
 export type CandidateProfileInput = z.infer<typeof candidateProfileSchema>;
-export type CandidateProfileUpdateInput = z.infer<typeof candidateProfileUpdateSchema>;
 export type InterviewProgressEntryInput = z.infer<typeof interviewProgressEntrySchema>;
 
 export function zodFieldErrors(error: z.ZodError): Array<{ field: string; message: string }> {

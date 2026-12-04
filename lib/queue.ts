@@ -1,6 +1,7 @@
 import { Queue, Worker, FlowProducer, type Processor, type ConnectionOptions } from "bullmq";
 import { redis } from "./redis";
 import { getWorkerDrainDelaySeconds } from "./worker-config";
+import type { ResumeAttempt } from "@/features/candidate/resume-versions";
 
 const connection = redis as unknown as ConnectionOptions;
 
@@ -48,28 +49,26 @@ const flowProducer = new FlowProducer({ connection });
  * Parents wait on children and read their outputs via getChildrenValues()
  * inside each processor.
  */
-export async function enqueueResumeIngestionFlow(payload: {
-  userId: string;
-  resumeUrl: string;
-  bio: string;
-}): Promise<void> {
+export async function ensureResumeIngestionFlow(payload: ResumeAttempt) {
+  const jobId = `resume-${payload.versionId}-${payload.attempt}`;
+  const existing = await broadcasterQueue.getJob(jobId);
+  if (existing) return existing.getState();
+
+  const options = {
+    ...DEFAULT_OPTS, jobId, removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 },
+  };
   await flowProducer.add({
-    name: "broadcast",
-    queueName: INGESTION_QUEUE_C,
-    children: [
-      {
-        name: "vectorize",
-        queueName: INGESTION_QUEUE_B,
-        children: [
-          {
-            name: "process-resume",
-            queueName: INGESTION_QUEUE_A,
-            data: payload,
-          },
-        ],
-      },
-    ],
+    name: "broadcast", queueName: INGESTION_QUEUE_C, data: payload, opts: options,
+    children: [{
+      name: "vectorize", queueName: INGESTION_QUEUE_B, data: payload,
+      opts: { ...options, failParentOnFailure: true },
+      children: [{
+        name: "process-resume", queueName: INGESTION_QUEUE_A, data: payload,
+        opts: { ...options, failParentOnFailure: true },
+      }],
+    }],
   });
+  return "waiting";
 }
 
 export const createWorker = (name: string, processor: Processor, concurrency = 1) => {

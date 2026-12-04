@@ -37,7 +37,8 @@ export async function POST(req: NextRequest) {
   try {
     const revealed = await replaceHiddenOrganisations(userId, parsed.data.hiddenOrganisationIds);
     if (!revealed) return ApiErrors.badRequest("Create your candidate profile before hiding organisations");
-    await Promise.all(revealed.map(({ organisationId }) => SemanticCache.invalidateOrganisation(organisationId)));
+    await Promise.all(revealed.map(({ organisationId }) =>
+      SemanticCache.invalidateOrganisation(organisationId).catch(console.error)));
     return successResponse();
   } catch (error) {
     if (error instanceof CandidateWriteError) return ApiErrors.badRequest(error.message);

@@ -1,3 +1,4 @@
+import { MAX_RESUME_BYTES, MAX_RESUME_MB, RESUME_MIME } from "@/features/candidate/resume-contract";
 import { supabase } from "@/lib/supabase";
 
 const RESUME_BUCKET = "Resume";
@@ -60,4 +61,60 @@ export async function downloadResume(resumeUrl: string): Promise<Blob | null> {
     return null;
   }
   return data;
+}
+
+export async function createResumeUploadUrl(path: string) {
+  const { data: bucket, error: bucketError } = await supabase.storage.getBucket(RESUME_BUCKET);
+  const sizeLimit = Number(bucket?.file_size_limit);
+  if (bucketError || !bucket || bucket.public !== false || !Number.isSafeInteger(sizeLimit) ||
+      sizeLimit <= 0 || sizeLimit > MAX_RESUME_BYTES ||
+      bucket.allowed_mime_types?.length !== 1 || bucket.allowed_mime_types[0] !== RESUME_MIME) {
+    throw new Error(`Resume bucket requires private PDF uploads with a ${MAX_RESUME_MB} MB limit`, { cause: bucketError });
+  }
+
+  const { data, error } = await supabase.storage.from(RESUME_BUCKET).createSignedUploadUrl(path, { upsert: false });
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+export class InvalidResumeFile extends Error {}
+
+export async function validateUploadedResume(path: string, expectedSize: number) {
+  const { data: metadata, error } = await supabase.storage.from(RESUME_BUCKET).info(path);
+  if (error || !metadata) {
+    if (error && (("status" in error && Number(error.status) === 404) ||
+        ("statusCode" in error && Number(error.statusCode) === 404))) {
+      throw new InvalidResumeFile("Upload the PDF before confirming it");
+    }
+    throw new Error("Could not read resume metadata", { cause: error });
+  }
+  const size = Number(metadata.size ?? metadata.metadata?.size);
+  const contentType = metadata.contentType ?? metadata.metadata?.mimetype;
+  if (size !== expectedSize || size < 1 || size > MAX_RESUME_BYTES || contentType !== RESUME_MIME) {
+    throw new InvalidResumeFile(`Upload a PDF up to ${MAX_RESUME_MB} MB that matches the selected file size`);
+  }
+}
+
+export async function readUploadedResume(path: string, expectedSize: number): Promise<Buffer> {
+  await validateUploadedResume(path, expectedSize);
+  const { data: stream, error: downloadError } = await supabase.storage.from(RESUME_BUCKET).download(path).asStream();
+  if (downloadError || !stream) throw new Error("Could not read resume", { cause: downloadError });
+  const reader = stream.getReader();
+  const bytes = Buffer.alloc(expectedSize);
+  let received = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (received + value.length > expectedSize) throw new InvalidResumeFile("PDF exceeds the expected size");
+      bytes.set(value, received);
+      received += value.length;
+    }
+  } finally {
+    await reader.cancel();
+  }
+  if (received !== expectedSize || bytes.toString("ascii", 0, 5) !== "%PDF-") {
+    throw new InvalidResumeFile("Uploaded file is not a complete PDF");
+  }
+  return bytes;
 }

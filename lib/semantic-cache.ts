@@ -17,6 +17,7 @@ function getRestRedis(): Redis | undefined {
 }
 
 const CACHE_TTL_SECONDS = 60 * 60 * 24;
+const FALLBACK_TTL_SECONDS = 60;
 const CACHE_PREFIX = "search:cache:v2";
 const MEMBER_PREFIX = "search:cache:member";
 const SEMANTIC_THRESHOLD = 0.95;
@@ -116,7 +117,8 @@ export class SemanticCache {
             if (result && result.score >= SEMANTIC_THRESHOLD) {
                 const { data } = vectorMetadata.safeParse(result.metadata);
                 if (data?.scope === scope && data.cacheKey.startsWith(`${CACHE_PREFIX}:exact:${scope}:`)) {
-                    return await readRanks(redis, data.cacheKey);
+                    const ranks = await readRanks(redis, data.cacheKey);
+                    if (ranks?.some(rank => rank.crossEncoderScore !== undefined)) return ranks;
                 }
             }
 
@@ -139,8 +141,9 @@ export class SemanticCache {
             if (!redis) return;
 
             const ranks = cachedRanks.parse(candidates);
+            const reranked = ranks.some(rank => rank.crossEncoderScore !== undefined);
             const pipeline = redis.pipeline();
-            pipeline.set(key, ranks, { ex: CACHE_TTL_SECONDS });
+            pipeline.set(key, ranks, reranked ? { ex: CACHE_TTL_SECONDS } : { ex: FALLBACK_TTL_SECONDS, nx: true });
             const members = [
                 ...ranks.map(({ id }) => `${MEMBER_PREFIX}:${id}`),
                 `${CACHE_PREFIX}:organisation:${filters.recruiterOrgId}`,
@@ -151,7 +154,7 @@ export class SemanticCache {
             }
             await pipeline.exec();
 
-            if (embedding) {
+            if (embedding && reranked) {
                 const index = getVectorIndex();
                 if (index) {
                     await index.upsert({

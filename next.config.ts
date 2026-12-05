@@ -2,6 +2,9 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/recruiter/candidates": ["./lib/reranker/inference-worker.mjs"],
+  },
   serverExternalPackages: [
     "pdf-parse",
     "@napi-rs/canvas",

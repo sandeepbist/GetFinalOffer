@@ -1,44 +1,69 @@
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
 
-// Configure Transformers.js for serverless / edge runtime
-// ms-marco MiniLM L-6: same sigmoid-scored relevance contract as the
-// original TinyBERT L-2 but 6 layers deep (~22M params vs ~4M) — materially
-// better ranking on the ms-marco benchmark family while staying small
-// enough for quantized ONNX inference (~23MB). Env-overridable for A/B.
-const MODEL_ID = process.env.RERANKER_MODEL || "Xenova/ms-marco-MiniLM-L-6-v2";
+type InferenceRequest =
+    | { kind: "warm"; modelCache: string }
+    | { kind: "rank"; query: string; passages: string[]; deadline: number };
 
-interface RerankerInstance {
-    tokenizer: (queries: string[], options: Record<string, unknown>) => Promise<unknown>;
-    model: (inputs: unknown) => Promise<{ logits: { data: ArrayLike<number> } }>;
+declare const __non_webpack_require__: NodeJS.Require;
+
+let worker: Worker | undefined;
+let finishBatch: ((logits: number[] | null) => void) | undefined;
+
+function resolveRuntimePath(): string {
+    // Keep Node's package resolution visible to the serverless file tracer.
+    if (typeof __non_webpack_require__ === "function") {
+        return __non_webpack_require__.resolve("@xenova/transformers");
+    }
+    const { resolve: resolvePackage } = createRequire(resolve("package.json"));
+    return resolvePackage("@xenova/transformers");
 }
 
-let rerankerPromise: Promise<RerankerInstance | null> | null = null;
+function startWorker(): Worker {
+    const next = new Worker(resolve("lib/reranker/inference-worker.mjs"), {
+        execArgv: [],
+        workerData: { runtimePath: resolveRuntimePath() },
+    });
+    next.on("message", (logits: number[] | null) => {
+        const finish = finishBatch;
+        finishBatch = undefined;
+        finish?.(logits);
+    });
+    next.on("error", error => console.warn("Cross-encoder worker failed:", error));
+    next.once("exit", () => {
+        worker = undefined;
+        const finish = finishBatch;
+        finishBatch = undefined;
+        finish?.(null);
+    });
+    next.unref();
+    return next;
+}
 
-async function initReranker(): Promise<RerankerInstance | null> {
+async function requestInference(request: InferenceRequest, timeoutMs: number): Promise<number[] | null> {
+    if (finishBatch || timeoutMs <= 0) return null;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import("@xenova/transformers");
-        env.allowLocalModels = false;
-        env.useBrowserCache = false;
-        if (process.env.VERCEL || process.env.NODE_ENV === "production") {
-            env.cacheDir = "/tmp/.transformers_cache";
-        }
-
-        const tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID);
-        const model = await AutoModelForSequenceClassification.from_pretrained(MODEL_ID, {
-            quantized: true,
-        });
-        return { tokenizer, model };
+        const activeWorker = worker ??= startWorker();
+        const { promise, resolve } = Promise.withResolvers<number[] | null>();
+        activeWorker.postMessage(request);
+        finishBatch = resolve;
+        // The worker keeps its slot until it replies or exits, even after this timeout.
+        const timeout = new Promise<null>(done => { timer = setTimeout(done, timeoutMs, null); });
+        return await Promise.race([promise, timeout]);
     } catch (error) {
-        console.warn("Cross-encoder model initialization failed, using fallback:", error);
+        console.warn("Cross-encoder dispatch failed:", error);
         return null;
+    } finally {
+        clearTimeout(timer);
     }
 }
 
-export function getReranker(): Promise<RerankerInstance | null> {
-    if (!rerankerPromise) {
-        rerankerPromise = initReranker();
-    }
-    return rerankerPromise;
+export async function warmCrossEncoder(modelCache: string): Promise<boolean> {
+    return (await requestInference({ kind: "warm", modelCache }, 30_000)) !== null;
 }
 
 /**
@@ -63,72 +88,28 @@ function sigmoid(val: number): number {
     return 1 / (1 + Math.exp(-val));
 }
 
-/**
- * High-performance batch cross-encoder reranker
- * Evaluates all candidates in a single tensor pass in ~10-20ms
- */
 export async function crossEncoderRerank(
     query: string,
     candidates: CandidateSummaryDTO[],
     timeoutMs = 400
 ): Promise<CandidateSummaryDTO[]> {
-    if (!query.trim() || candidates.length === 0) {
-        return candidates;
-    }
+    if (!query.trim() || candidates.length === 0 || finishBatch) return candidates;
 
-    try {
-        const rerankExecution = async (): Promise<CandidateSummaryDTO[]> => {
-            const instance = await getReranker();
-            if (!instance) {
-                return candidates;
-            }
+    const deadline = Date.now() + timeoutMs;
+    const passages = candidates.map(buildCandidatePassage);
+    const logits = await requestInference({ kind: "rank", query, passages, deadline }, deadline - Date.now());
+    if (logits?.length !== candidates.length || Date.now() >= deadline) return candidates;
 
-            const { tokenizer, model } = instance;
-            const passages = candidates.map(buildCandidatePassage);
-            const queries = Array(passages.length).fill(query);
+    return candidates.map((candidate, index) => {
+        const crossEncoderScore = sigmoid(logits[index]);
+        const rawScore = candidate.matchScore || 0.5;
+        const priorScore = rawScore <= 1 ? rawScore : rawScore / 100;
+        const blended = crossEncoderScore * 0.75 + priorScore * 0.25;
 
-            const inputs = await tokenizer(queries, {
-                text_pair: passages,
-                padding: true,
-                truncation: true,
-                max_length: 384,
-            });
-
-            const { logits } = await model(inputs);
-            const scores: number[] = Array.from(logits.data).map((logit) => sigmoid(Number(logit)));
-
-            // Attach cross-encoder scores (blending 70% cross-encoder + 30% prior score for stability)
-            const reranked = candidates.map((c, idx) => {
-                const ceScore = scores[idx] ?? 0;
-                const priorScore = c.matchScore ? (c.matchScore <= 1 ? c.matchScore : c.matchScore / 100) : 0.5;
-                const blended = (ceScore * 0.75) + (priorScore * 0.25);
-
-                return {
-                    ...c,
-                    matchScore: Math.round(blended * 100),
-                    crossEncoderScore: ceScore,
-                };
-            });
-
-            // Sort descending by match score
-            return reranked.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+        return {
+            ...candidate,
+            matchScore: Math.round(blended * 100),
+            crossEncoderScore,
         };
-
-        let timer: NodeJS.Timeout | undefined;
-        const timeoutPromise = new Promise<CandidateSummaryDTO[]>((resolve) => {
-            timer = setTimeout(() => {
-                console.warn(`Cross-encoder timed out (${timeoutMs}ms), returning baseline candidates`);
-                resolve(candidates);
-            }, timeoutMs);
-        });
-
-        try {
-            return await Promise.race([rerankExecution(), timeoutPromise]);
-        } finally {
-            if (timer) clearTimeout(timer);
-        }
-    } catch (err) {
-        console.warn("Cross-encoder reranking error, falling back:", err);
-        return candidates;
-    }
+    }).sort((a, b) => b.matchScore - a.matchScore);
 }

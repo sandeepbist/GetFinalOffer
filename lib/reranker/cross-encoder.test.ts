@@ -76,7 +76,11 @@ test("crossEncoderRerank ranks relevant candidates above irrelevant candidates",
         },
     ];
 
-    const reranked = await crossEncoderRerank(query, candidates, 3000);
+    const inFlight = crossEncoderRerank(query, candidates, 5000);
+    const concurrent = await crossEncoderRerank(query, candidates);
+    assert.strictEqual(concurrent, candidates);
+
+    const reranked = await inFlight;
 
     // Assert that the React developer is ranked #1
     assert.equal(reranked[0].id, "c-react-lead");

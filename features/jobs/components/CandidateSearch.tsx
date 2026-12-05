@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useCachedFetch } from "@/hooks/use-cached-fetch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -271,9 +271,112 @@ function MatchHighlight({ text, query }: { text?: string; query?: string }) {
   );
 }
 
+const CandidateResultsList = memo(function CandidateResultsList({
+  candidates,
+  query,
+  userId,
+  onSelect,
+}: {
+  candidates: CandidateSummaryDTO[];
+  query: string;
+  userId: string;
+  onSelect: (candidate: CandidateSummaryDTO) => void;
+}) {
+  return (
+    <ul role="list" className="space-y-4">
+      {candidates.map((c, index) => (
+        <li key={c.id}>
+          <Card className="border-border/80 bg-surface/95">
+            <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+              <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-5">
+                <Avatar className="h-12 w-12 shrink-0 border border-border sm:h-14 sm:w-14">
+                  <AvatarImage src={c.image || "/avatar.jpg"} alt="" />
+                  <AvatarFallback className="bg-primary/10 text-primary font-semibold">
+                    {c.name.charAt(0)}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-heading leading-tight">
+                      {c.name}
+                    </h2>
+                    <ConfidenceBadge score={c.matchScore || 0} />
+                    <GraphMatchBadge candidate={c} />
+                    <AIReasoningBadge reasoning={c.aiReasoning} />
+                  </div>
+
+                  <p className="text-sm font-medium text-text">
+                    {c.title || "Candidate"}
+                  </p>
+
+                  <p className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
+                    {c.location && (
+                      <>
+                        <span>{c.location}</span>
+                        <span className="h-1 w-1 rounded-full bg-text-subtle" aria-hidden="true" />
+                      </>
+                    )}
+                    <span>{c.yearsExperience} years exp.</span>
+                  </p>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {c.skills.slice(0, 5).map((skill) => (
+                      <Badge
+                        key={skill}
+                        variant="secondary"
+                        className="max-w-full whitespace-normal border-transparent bg-highlight font-normal text-text hover:bg-muted"
+                      >
+                        {skill}
+                      </Badge>
+                    ))}
+                    {c.skills.length > 5 && (
+                      <span className="text-xs text-text-muted self-center">
+                        +{c.skills.length - 5} more
+                      </span>
+                    )}
+                  </div>
+
+                  {!!c.matchScore && (c.matchScore <= 1 ? c.matchScore * 100 : c.matchScore) < 30 && (
+                    <div className="mt-2 text-xs text-amber-600 bg-amber-500/10 p-2 rounded border border-amber-500/20 flex items-start gap-2">
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                      <p>
+                        We couldn&apos;t find an exact keyword match, so we included candidates with
+                        related concepts (Semantic Fallback).
+                      </p>
+                    </div>
+                  )}
+
+                  {c.matchHighlight && (
+                    <MatchHighlight text={c.matchHighlight} query={query} />
+                  )}
+                </div>
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full border-primary/25 bg-primary/10 font-medium text-primary hover:border-primary/40 hover:bg-primary/20 hover:text-primary sm:w-auto"
+                aria-label={`View profile for ${c.name}`}
+                onClick={() => {
+                  onSelect(c);
+                  trackCandidateClick(userId, { candidateId: c.id, rankPosition: index + 1 });
+                }}
+              >
+                <Eye className="mr-2 h-4 w-4" />
+                View Profile
+              </Button>
+            </CardContent>
+          </Card>
+        </li>
+      ))}
+    </ul>
+  );
+});
+
 export default function CandidateSearch({ userId }: { userId: string }) {
   const [selectedCandidate, setSelectedCandidate] = useState<CandidateSummaryDTO | null>(null);
   const [search, setSearch] = useState("");
+  const [filtersOpened, setFiltersOpened] = useState(false);
   const [request, setRequest] = useState(initialRequest);
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -362,7 +465,9 @@ export default function CandidateSearch({ userId }: { userId: string }) {
   }, [isTyping, isSettled, request, userId]);
 
   const { data: availableCompanies, loading: companiesLoading, error: companiesError } =
-    useCachedFetch("search-companies", getAllCompanies);
+    useCachedFetch("search-companies", getAllCompanies, {
+      enabled: filtersOpened || companyId !== null,
+    });
   const activeFilterCount = (minYears !== null ? 1 : 0) + (companyId !== null ? 1 : 0);
   const selectedCompanyName = availableCompanies?.find((company) => company.id === companyId)?.name;
   const total = results?.total ?? 0;
@@ -433,7 +538,7 @@ export default function CandidateSearch({ userId }: { userId: string }) {
             <Button type="submit" className="h-10">Search</Button>
           </form>
 
-          <Popover>
+          <Popover onOpenChange={(open) => { if (open) setFiltersOpened(true); }}>
             <PopoverTrigger asChild>
               <Button
                 ref={filtersTrigger}
@@ -608,93 +713,12 @@ export default function CandidateSearch({ userId }: { userId: string }) {
           </div>
         )}
         {results && results.candidates.length > 0 && (
-          <ul role="list" className="space-y-4">
-            {results.candidates.map((c, index) => (
-              <li key={c.id}>
-                <Card className="border-border/80 bg-surface/95">
-                  <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
-                    <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-5">
-                      <Avatar className="h-12 w-12 shrink-0 border border-border sm:h-14 sm:w-14">
-                        <AvatarImage src={c.image || "/avatar.jpg"} alt="" />
-                        <AvatarFallback className="bg-primary/10 text-primary font-semibold">
-                          {c.name.charAt(0)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-lg font-bold text-heading leading-tight">
-                            {c.name}
-                          </h2>
-                          <ConfidenceBadge score={c.matchScore || 0} />
-                          <GraphMatchBadge candidate={c} />
-                          <AIReasoningBadge reasoning={c.aiReasoning} />
-                        </div>
-
-                        <p className="text-sm font-medium text-text">
-                          {c.title || "Candidate"}
-                        </p>
-
-                        <p className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
-                          {c.location && (
-                            <>
-                              <span>{c.location}</span>
-                              <span className="h-1 w-1 rounded-full bg-text-subtle" aria-hidden="true" />
-                            </>
-                          )}
-                          <span>{c.yearsExperience} years exp.</span>
-                        </p>
-
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {c.skills.slice(0, 5).map((skill) => (
-                            <Badge
-                              key={skill}
-                              variant="secondary"
-                              className="max-w-full whitespace-normal border-transparent bg-highlight font-normal text-text hover:bg-muted"
-                            >
-                              {skill}
-                            </Badge>
-                          ))}
-                          {c.skills.length > 5 && (
-                            <span className="text-xs text-text-muted self-center">
-                              +{c.skills.length - 5} more
-                            </span>
-                          )}
-                        </div>
-
-                        {!!c.matchScore && (c.matchScore <= 1 ? c.matchScore * 100 : c.matchScore) < 30 && (
-                          <div className="mt-2 text-xs text-amber-600 bg-amber-500/10 p-2 rounded border border-amber-500/20 flex items-start gap-2">
-                            <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                            <p>
-                              We couldn&apos;t find an exact keyword match, so we included candidates with
-                              related concepts (Semantic Fallback).
-                            </p>
-                          </div>
-                        )}
-
-                        {c.matchHighlight && (
-                          <MatchHighlight text={c.matchHighlight} query={results.request.query} />
-                        )}
-                      </div>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full border-primary/25 bg-primary/10 font-medium text-primary hover:border-primary/40 hover:bg-primary/20 hover:text-primary sm:w-auto"
-                      aria-label={`View profile for ${c.name}`}
-                      onClick={() => {
-                        setSelectedCandidate(c);
-                        trackCandidateClick(userId, { candidateId: c.id, rankPosition: index + 1 });
-                      }}
-                    >
-                      <Eye className="mr-2 h-4 w-4" />
-                      View Profile
-                    </Button>
-                  </CardContent>
-                </Card>
-              </li>
-            ))}
-          </ul>
+          <CandidateResultsList
+            candidates={results.candidates}
+            query={results.request.query}
+            userId={userId}
+            onSelect={setSelectedCandidate}
+          />
         )}
         {results && results.candidates.length === 0 && !isPending && !searchError && (
           <div className="rounded-2xl border border-dashed border-border bg-highlight px-4 py-12 text-center">

@@ -138,6 +138,13 @@ test.describe('Recruiter Candidate Search', () => {
 
     test('should render candidate results and send search/filter query params', async ({ page }) => {
         const searchRequests: string[] = [];
+        const companyRequests: string[] = [];
+
+        page.on('request', (request) => {
+            if (new URL(request.url()).pathname === '/api/companies') {
+                companyRequests.push(request.url());
+            }
+        });
 
         await page.route('**/api/recruiter/candidates**', async (route) => {
             searchRequests.push(route.request().url());
@@ -171,9 +178,11 @@ test.describe('Recruiter Candidate Search', () => {
         const requestsForEdit = searchRequests.slice(firstNewRequest).map(url => new URL(url).searchParams);
         expect(requestsForEdit.map(params => [params.get('page'), params.get('search')])).toEqual([['1', 'React']]);
 
+        expect(companyRequests).toHaveLength(0);
         await page.getByRole('button', { name: 'Filters', exact: true }).click();
         await page.getByRole('button', { name: 'Company', exact: true }).click();
         await page.getByRole('option', { name: 'Acme Inc', exact: true }).click();
+        expect(companyRequests).toHaveLength(1);
         await expect.poll(() => searchRequests.at(-1)).toContain('companyId=co_1');
     });
 

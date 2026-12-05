@@ -13,9 +13,10 @@ const DEFAULT_STALE_MS = 30_000;
 export function useCachedFetch<T>(
     key: string,
     fetcher: () => Promise<T>,
-    options?: { staleMs?: number }
+    options?: { staleMs?: number; enabled?: boolean }
 ) {
     const staleMs = options?.staleMs ?? DEFAULT_STALE_MS;
+    const enabled = options?.enabled ?? true;
     const existing = store.get(key) as CacheEntry<T> | undefined;
 
     const [data, setData] = useState<T | null>(existing?.data ?? null);
@@ -44,6 +45,7 @@ export function useCachedFetch<T>(
     );
 
     useEffect(() => {
+        if (!enabled) return;
         const entry = store.get(key) as CacheEntry<T> | undefined;
 
         if (entry) {
@@ -56,7 +58,7 @@ export function useCachedFetch<T>(
             return;
         }
         refresh(false);
-    }, [key, staleMs, refresh]);
+    }, [enabled, key, staleMs, refresh]);
 
     return { data, loading, error, refresh: () => refresh(false) };
 }

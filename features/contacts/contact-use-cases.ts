@@ -27,9 +27,10 @@ export function recruiterContactsCacheKey(userId: string) {
   return `recruiter-contacts:${userId}`;
 }
 
-export async function getCandidateInvites(): Promise<CandidateInviteDTO[]> {
-  const res = await repoGetCandidateInvites();
-  return res.ok && res.data ? res.data : [];
+export async function getCandidateInvites(signal?: AbortSignal): Promise<CandidateInviteDTO[]> {
+  const res = await repoGetCandidateInvites(signal);
+  if (!res.ok || !Array.isArray(res.data)) throw new Error("Could not load recruiter invites");
+  return res.data;
 }
 
 export async function respondToInvite(

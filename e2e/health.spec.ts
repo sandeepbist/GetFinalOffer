@@ -1,6 +1,17 @@
 import { test, expect } from '@playwright/test';
+import { CANDIDATE_CREDENTIALS } from './fixtures';
 
 test.describe('API Health Checks', () => {
+    test('classifies invalid and oversized analytics batches', async ({ request }) => {
+        await expect(await request.post('/api/auth/sign-in/email', { data: CANDIDATE_CREDENTIALS })).toBeOK();
+        const malformed = await request.post('/api/analytics/batch', {
+            data: Buffer.from('{'), headers: { 'content-type': 'application/json' },
+        });
+        expect(malformed.status()).toBe(400);
+        expect(await malformed.json()).toEqual({ error: 'Invalid JSON' });
+        expect((await request.post('/api/analytics/batch', { data: Array(101).fill({}) })).status()).toBe(413);
+    });
+
     test('should return session data from auth API', async ({ request }) => {
         const response = await request.get('/api/auth/get-session');
         expect(response.status()).toBeLessThan(500);

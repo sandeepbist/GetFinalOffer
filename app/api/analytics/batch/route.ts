@@ -9,29 +9,32 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    let body: unknown;
     try {
-        const body: unknown = await req.json();
+        body = await req.json();
+    } catch {
+        return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
 
-        const validation = AnalyticsBatchSchema.safeParse(body);
+    if (Array.isArray(body) && body.length > 100) {
+        return NextResponse.json(
+            { error: "Batch too large; maximum 100 events" },
+            { status: 413 }
+        );
+    }
 
-        if (!validation.success) {
-            return NextResponse.json(
-                {
-                    error: "Invalid Analytics Batch Format",
-                    details: validation.error.format()
-                },
-                { status: 400 }
-            );
-        }
+    const validation = AnalyticsBatchSchema.safeParse(body);
+    if (!validation.success) {
+        return NextResponse.json(
+            {
+                error: "Invalid Analytics Batch Format",
+                details: validation.error.format(),
+            },
+            { status: 400 }
+        );
+    }
 
-        // A single request must not be able to flood the worker buffer.
-        if (validation.data.length > 100) {
-            return NextResponse.json(
-                { error: "Batch too large; maximum 100 events" },
-                { status: 413 }
-            );
-        }
-
+    try {
         // The session user is the authoritative author of every event; the
         // client-supplied userId field is never trusted for attribution.
         const authenticatedEvents = validation.data.map((event) => ({

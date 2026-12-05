@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,122 +68,104 @@ function DashboardSkeleton() {
 }
 
 
-const dashboardCache: {
-  data: { p: CandidateProfileSummaryDTO | null; c: CompanyDTO[]; s: SkillDTO[]; o: PartnerOrganisationDTO[]; i: CandidateInviteDTO[] } | null;
-  ts: number;
-} = { data: null, ts: 0 };
-const STALE_MS = 30_000;
-
 export default function CandidateDashboard({ user }: { user: TUserAuth }) {
   const router = useRouter();
   const { data: session, error } = authClient.useSession();
-
-  const cached = dashboardCache.data;
-  const [profile, setProfile] = useState<CandidateProfileSummaryDTO | null>(cached?.p ?? null);
-  const [companies, setCompanies] = useState<CompanyDTO[]>(cached?.c ?? []);
-  const [skills, setSkills] = useState<SkillDTO[]>(cached?.s ?? []);
-  const [loading, setLoading] = useState(!cached);
-  const [editing, setEditing] = useState(false);
-  const [formVals, setFormVals] = useState(() => {
-    const p = cached?.p;
-    return p ? {
-      professionalTitle: p.professionalTitle,
-      currentRole: p.currentRole,
-      yearsExperience: String(p.yearsExperience),
-      location: p.location,
-      about: p.bio,
-    } : {
-      professionalTitle: "",
-      currentRole: "",
-      yearsExperience: "",
-      location: "",
-      about: "",
-    };
-  });
-  const [selSkills, setSelSkills] = useState<string[]>(cached?.p?.skillIds ?? []);
-  const [partnerOrgs, setPartnerOrgs] = useState<PartnerOrganisationDTO[]>(cached?.o ?? []);
+  const isCurrentUser = session?.user.id === user.id;
+  const [profile, setProfile] = useState<CandidateProfileSummaryDTO | null>(null);
+  const [profileState, setProfileState] = useState<"loading" | "ready" | "error">("loading");
+  const [profileRevision, setProfileRevision] = useState(0);
+  const [companies, setCompanies] = useState<CompanyDTO[]>([]);
+  const [skills, setSkills] = useState<SkillDTO[]>([]);
+  const [partnerOrgs, setPartnerOrgs] = useState<PartnerOrganisationDTO[]>([]);
+  const [catalogueFailed, setCatalogueFailed] = useState(false);
+  const [catalogueRevision, setCatalogueRevision] = useState(0);
   const [hiddenOrgs, setHiddenOrgs] = useState<string[]>([]);
-  const [invites, setInvites] = useState<CandidateInviteDTO[]>(cached?.i ?? []);
-  const [initFailed, setInitFailed] = useState(false);
+  const [invites, setInvites] = useState<CandidateInviteDTO[]>([]);
+  const [inviteState, setInviteState] = useState<"loading" | "ready" | "error">("loading");
+  const [inviteRevision, setInviteRevision] = useState(0);
+  const [updatingInvite, setUpdatingInvite] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [formVals, setFormVals] = useState({
+    professionalTitle: "",
+    currentRole: "",
+    yearsExperience: "",
+    location: "",
+    about: "",
+  });
+  const [selSkills, setSelSkills] = useState<string[]>([]);
   const hasProfile = profile?.userId === user.id;
-  const { resumeView, handleResumeChange } = useCandidateResume(hasProfile ? user.id : null);
-  const didFetch = useRef(false);
+  const { resumeView, handleResumeChange } = useCandidateResume(isCurrentUser && hasProfile ? user.id : null);
 
-  const getErrorMessage = (err: unknown) => {
-    if (err instanceof Error) return err.message;
-    return String(err);
-  };
+  const getErrorMessage = (err: unknown) => err instanceof Error ? err.message : String(err);
 
-  const refreshData = () => {
-    Promise.all([
-      getCandidateProfile(),
-      getCandidateInvites(),
-    ]).then(([p, i]) => {
-      setProfile(p);
-      setInvites(i);
-      if (p) setHiddenOrgs(p.hiddenOrganisationIds ?? []);
-      if (dashboardCache.data) {
-        dashboardCache.data.p = p;
-        dashboardCache.data.i = i;
-        dashboardCache.ts = Date.now();
-      }
-    });
-  };
-
-  const initializeDashboard = async (background = false) => {
-    if (!background) setLoading(true);
+  async function refreshProfile() {
     try {
-      const [p, c, s, o, i] = await Promise.all([
-        getCandidateProfile(),
-        getAllCompanies(),
-        getAllSkills(),
-        getAllPartnerOrganisations(),
-        getCandidateInvites(),
-      ]);
-      dashboardCache.data = { p, c, s, o, i };
-      dashboardCache.ts = Date.now();
-      setProfile(p);
-      setCompanies(c);
-      setSkills(s);
-      setPartnerOrgs(o);
-      setInvites(i);
-      setInitFailed(false);
-      if (p) {
-        setFormVals({
-          professionalTitle: p.professionalTitle,
-          currentRole: p.currentRole,
-          yearsExperience: String(p.yearsExperience),
-          location: p.location,
-          about: p.bio,
-        });
-        setSelSkills(p.skillIds);
-        setHiddenOrgs(p.hiddenOrganisationIds ?? []);
-      }
+      setProfile(await getCandidateProfile());
     } catch {
-      setInitFailed(true);
-      toast.error("Failed to initialize dashboard");
-    } finally {
-      if (!background) setLoading(false);
+      toast.error("Saved. Reload to see the latest profile.");
     }
-  };
+  }
 
   useEffect(() => {
-    if (error) {
-      router.replace("/auth");
-      return;
-    }
+    if (error || (session && !isCurrentUser)) router.replace("/auth");
+  }, [error, isCurrentUser, router, session]);
 
-    if (session?.user && !didFetch.current) {
-      didFetch.current = true;
+  useEffect(() => {
+    if (!isCurrentUser) return;
+    const controller = new AbortController();
+    getCandidateProfile(controller.signal).then((fresh) => {
+      if (controller.signal.aborted) return;
+      setProfile(fresh);
+      setHiddenOrgs(fresh?.hiddenOrganisationIds ?? []);
+      setProfileState("ready");
+    }).catch(() => {
+      if (!controller.signal.aborted) setProfileState("error");
+    });
+    return () => controller.abort();
+  }, [isCurrentUser, profileRevision]);
 
-      if (dashboardCache.data && Date.now() - dashboardCache.ts < STALE_MS) {
-        setLoading(false);
-        return;
-      }
+  useEffect(() => {
+    if (!isCurrentUser) return;
+    const controller = new AbortController();
+    getCandidateInvites(controller.signal).then((fresh) => {
+      if (controller.signal.aborted) return;
+      setInvites(fresh);
+      setInviteState("ready");
+    }).catch(() => {
+      if (!controller.signal.aborted) setInviteState("error");
+    });
+    return () => controller.abort();
+  }, [isCurrentUser, inviteRevision]);
 
-      void initializeDashboard(!!dashboardCache.data);
-    }
-  }, [session, error, router]);
+  useEffect(() => {
+    if (!isCurrentUser) return;
+    let cancelled = false;
+    void Promise.allSettled([
+      getAllCompanies({ requireSuccess: true }),
+      getAllSkills(),
+      getAllPartnerOrganisations(),
+    ]).then(([companyResult, skillResult, organisationResult]) => {
+      if (cancelled) return;
+      if (companyResult.status === "fulfilled") setCompanies(companyResult.value);
+      if (skillResult.status === "fulfilled") setSkills(skillResult.value);
+      if (organisationResult.status === "fulfilled") setPartnerOrgs(organisationResult.value);
+      setCatalogueFailed([companyResult, skillResult, organisationResult].some((result) => result.status === "rejected"));
+    });
+    return () => { cancelled = true; };
+  }, [catalogueRevision, isCurrentUser]);
+
+  function editProfile() {
+    setFormVals({
+      professionalTitle: profile?.professionalTitle ?? "",
+      currentRole: profile?.currentRole ?? "",
+      yearsExperience: profile ? String(profile.yearsExperience) : "",
+      location: profile?.location ?? "",
+      about: profile?.bio ?? "",
+    });
+    setSelSkills(profile?.skillIds ?? []);
+    setEditing(true);
+  }
 
   const toggleHidden = (orgId: string) => {
     setHiddenOrgs((prev) =>
@@ -204,8 +185,11 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
   };
 
   const handleInviteResponse = async (id: string, status: InviteAction) => {
-    const ok = await respondToInvite(id, status);
-    if (ok) {
+    if (updatingInvite) return;
+    setUpdatingInvite(id);
+    try {
+      const ok = await respondToInvite(id, status);
+      if (!ok) throw new Error("Failed to update invitation");
       const messages: Record<InviteAction, string> = {
         accepted: "Invite accepted",
         rejected: "Invite declined",
@@ -213,30 +197,33 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
         reported: "Report submitted",
       };
       toast.success(messages[status]);
-      refreshData();
-    } else {
-      toast.error("Failed to update status");
+      setInvites((current) => current.map((invite) => {
+        if (invite.id !== id) return invite;
+        if (status === "blocked") return { ...invite, blocked: true };
+        if (status === "reported") return { ...invite, reported: true };
+        return { ...invite, status };
+      }));
+      setInviteState("loading");
+      setInviteRevision((revision) => revision + 1);
+    } catch {
+      toast.error("Failed to update invitation");
+    } finally {
+      setUpdatingInvite(null);
     }
   };
 
-  if (!session || loading) {
-    return <DashboardSkeleton />;
-  }
+  if (!isCurrentUser || profileState === "loading") return <DashboardSkeleton />;
 
-  if (initFailed && !profile) {
+  if (profileState === "error") {
     return (
       <main className="flex min-h-[70vh] items-center justify-center px-6">
         <Card className="max-w-md border-border/80 bg-surface">
           <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-            <p className="text-sm font-medium text-heading">
-              Could not load your dashboard
-            </p>
-            <p className="text-xs text-text-muted">
-              The data failed to load. Check your connection and try again.
-            </p>
-            <Button className="mt-2" onClick={() => void initializeDashboard(false)}>
-              Retry
-            </Button>
+            <p role="alert" className="text-sm font-medium text-heading">Could not load your profile</p>
+            <Button onClick={() => {
+              setProfileState("loading");
+              setProfileRevision((revision) => revision + 1);
+            }}>Retry</Button>
           </CardContent>
         </Card>
       </main>
@@ -272,12 +259,13 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
       verificationStatus: e.verificationStatus as VerificationStatus,
       dateCleared: e.dateCleared,
     }));
-    const ok = await saveInterviewProgress(dto);
-    if (!ok) {
+    try {
+      if (!await saveInterviewProgress(dto)) throw new Error("Failed to save interview progress");
+    } catch {
       toast.error("Failed to save interview progress");
       return false;
     }
-    setProfile(await getCandidateProfile());
+    await refreshProfile();
     toast.success("Interview progress saved");
     return true;
   };
@@ -293,8 +281,8 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
         skillIds: selSkills,
       });
       if (!saved) throw new Error("Failed to update profile");
-      setProfile(await getCandidateProfile());
       setEditing(false);
+      await refreshProfile();
       toast.success("Profile updated");
     } catch (err: unknown) {
       toast.error(getErrorMessage(err) || "Failed to update profile");
@@ -320,7 +308,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
       });
 
       if (ok) {
-        setProfile(await getCandidateProfile());
+        await refreshProfile();
         toast.success("Verification submitted for review");
       } else {
         toast.error("Failed to submit verification request");
@@ -333,7 +321,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
   const completionFields = [
     profile?.professionalTitle,
     profile?.currentRole,
-    profile?.yearsExperience,
+    profile && String(profile.yearsExperience),
     profile?.location,
     profile?.bio,
     resumeView?.active,
@@ -341,32 +329,13 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
   const filledCount = completionFields.filter((f) => f).length;
   const completion = Math.round((filledCount / completionFields.length) * 100);
 
-  const skillNames =
-    (profile?.skillIds ?? []).map(
-      (id) => skills.find((s) => s.id === id)?.name || ""
-    );
+  const skillNames = profile?.skills ?? [];
 
   return (
-    <motion.main
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      className="mx-auto min-h-screen max-w-7xl space-y-6 bg-section px-6 py-8"
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-      >
-        <WelcomeBanner name={user.name} />
-      </motion.div>
+    <main className="mx-auto min-h-screen max-w-7xl space-y-6 bg-section px-6 py-8">
+      <WelcomeBanner name={user.name} />
 
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-        className="grid grid-cols-1 gap-8 lg:grid-cols-3"
-      >
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
         <ProfileCard
           name={user.name}
           email={user.email}
@@ -379,15 +348,20 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           resume={resumeView}
           isLocked={!isProfileComplete}
           onResumeChange={handleResumeChange}
-          onEdit={() => setEditing(true)}
+          onEdit={editProfile}
         />
 
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className="lg:col-span-2 space-y-6"
-        >
+        <div className="lg:col-span-2 space-y-6">
+          {inviteState === "loading" && <p role="status" className="text-sm text-text-muted">Loading recruiter invites…</p>}
+          {inviteState === "error" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="text-sm text-text-muted">Could not load recruiter invites.</p>
+              <Button size="sm" variant="outline" onClick={() => {
+                setInviteState("loading");
+                setInviteRevision((revision) => revision + 1);
+              }}>Retry invites</Button>
+            </div>
+          )}
           {invites.length > 0 && (
             <Card className="border-primary/20 bg-primary/5">
               <CardHeader className="border-b border-primary/15 pb-3">
@@ -396,12 +370,9 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                 </CardTitle>
               </CardHeader>
               <CardContent className="grid gap-3">
-                {invites.map((invite, idx) => (
-                  <motion.div
+                {invites.map((invite) => (
+                  <div
                     key={invite.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.35, delay: 0.1 + idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
                     className="flex items-center justify-between rounded-xl border border-border/80 bg-surface/90 p-4"
                   >
                     <div>
@@ -411,7 +382,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                       <p className="text-sm text-text-muted">
                         {invite.recruiterName} wants to connect
                       </p>
-                      {invite.status === "pending" && (
+                      {invite.status === "pending" && !invite.blocked && (
                         <p className="text-sm text-text-muted">
                           Accepting shares your email and resume with this recruiter.
                         </p>
@@ -422,11 +393,12 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                     </div>
 
                     <div className="flex flex-wrap justify-end gap-2">
-                      {invite.status === "pending" ? (
+                      {invite.status === "pending" && !invite.blocked ? (
                         <div className="flex gap-2">
                           <Button
                             size="sm"
                             variant="ghost"
+                            disabled={updatingInvite !== null || inviteState === "loading"}
                             aria-label={`Decline invitation from ${invite.recruiterName}`}
                             className="text-text-muted hover:text-destructive hover:bg-destructive/10"
                             onClick={() =>
@@ -437,6 +409,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                           </Button>
                           <Button
                             size="sm"
+                            disabled={updatingInvite !== null || inviteState === "loading"}
                             aria-label={`Accept invitation from ${invite.recruiterName}`}
                             className="min-w-[92px]"
                             onClick={() =>
@@ -457,6 +430,7 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                       )}
                       {!invite.blocked && (
                         <Button variant="outline" size="sm"
+                          disabled={updatingInvite !== null || inviteState === "loading"}
                           aria-label={`Block ${invite.recruiterName}`}
                           onClick={() => {
                             if (window.confirm(`Block ${invite.recruiterName} and revoke their access to your contact details?`)) {
@@ -468,13 +442,14 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
                       )}
                       {!invite.reported && (
                         <Button variant="ghost" size="sm"
+                          disabled={updatingInvite !== null || inviteState === "loading"}
                           aria-label={`Report ${invite.recruiterName}`}
                           onClick={() => void handleInviteResponse(invite.id, "reported")}>
                           Report
                         </Button>
                       )}
                     </div>
-                  </motion.div>
+                  </div>
                 ))}
               </CardContent>
             </Card>
@@ -485,32 +460,19 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
             availableCompanies={companies}
             isLocked={!isProfileComplete}
             onSave={handleSaveProgress}
-            onVerificationSubmitted={async () => {
-              // Refresh so the entry's verification badge flips to pending
-              // without a manual reload.
-              const fresh = await getCandidateProfile();
-              if (fresh) setProfile(fresh);
-            }}
+            onVerificationSubmitted={refreshProfile}
           />
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
 
       {profile && (
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="space-y-6"
-        >
+        <div className="space-y-6">
           {resumeView?.resume?.status === "ready" && (
             <ResumeSkillsCard
               key={resumeView.resume.id}
               versionId={resumeView.resume.id}
               availableSkills={skills}
-              onCorrected={async () => {
-                const updated = await getCandidateProfile();
-                if (updated) setProfile(updated);
-              }}
+              onCorrected={refreshProfile}
             />
           )}
           <DiscoveryPreferencesCard
@@ -524,27 +486,34 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
             onToggle={toggleHidden}
             onSave={saveHidden}
           />
-        </motion.div>
+        </div>
       )}
 
       {profile && (
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        >
+        <div>
           <VerifyCallout
             context="profile"
             status={profile.verificationStatus ?? "unverified"}
             onSubmit={handleProfileVerify}
           />
-        </motion.div>
+        </div>
       )}
 
+      {catalogueFailed && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-text-muted">Some company, skill, or organisation options could not load.</p>
+          <Button size="sm" variant="outline" onClick={() => {
+            setCatalogueFailed(false);
+            setCatalogueRevision((revision) => revision + 1);
+          }}>Retry options</Button>
+        </div>
+      )}
       <AccountDataCard />
 
       <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogTitle>Edit your profile</DialogTitle>
+          <DialogDescription>Update the experience and skills visible on your profile.</DialogDescription>
           <ProfileProfessionalForm
             values={formVals}
             availableSkills={skills}
@@ -558,6 +527,6 @@ export default function CandidateDashboard({ user }: { user: TUserAuth }) {
           />
         </DialogContent>
       </Dialog>
-    </motion.main>
+    </main>
   );
 }

@@ -12,6 +12,7 @@ export function AccountDataCard() {
   const [receipt, setReceipt] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [open, setOpen] = useState(false);
 
   async function deleteAccount(form: FormData) {
     setPending(true);
@@ -37,13 +38,19 @@ export function AccountDataCard() {
       <CardHeader><CardTitle>Account data</CardTitle></CardHeader>
       <CardContent className="flex flex-wrap items-center gap-3">
         <Button asChild variant="outline">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- The browser handles the API response as a download. */}
           <a href="/api/candidate/account">Download my data</a>
         </Button>
-        <Dialog>
+        <Dialog open={open} onOpenChange={(next) => {
+          if (pending || receipt) return;
+          setError("");
+          setOpen(next);
+        }}>
           <DialogTrigger asChild>
             <Button variant="destructive">Delete account</Button>
           </DialogTrigger>
-          <DialogContent onEscapeKeyDown={(event) => { if (receipt) event.preventDefault(); }}
+          <DialogContent showCloseButton={!receipt && !pending}
+            onEscapeKeyDown={(event) => { if (receipt || pending) event.preventDefault(); }}
             onInteractOutside={(event) => { if (receipt || pending) event.preventDefault(); }}>
             <DialogTitle>{receipt ? "Account deleted" : "Delete your account"}</DialogTitle>
             <DialogDescription>
@@ -58,7 +65,10 @@ export function AccountDataCard() {
                 }}>Return to sign in</Button>
               </>
             ) : (
-              <form action={deleteAccount} className="space-y-3">
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                void deleteAccount(new FormData(event.currentTarget));
+              }} className="space-y-3">
                 <label className="grid gap-1 text-sm">
                   Current password
                   <Input required name="password" type="password" autoComplete="current-password" />

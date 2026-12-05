@@ -56,33 +56,33 @@ export function AdminOverviewDashboard() {
   const [data, setData] = useState<AdminOverviewDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    getAdminOverview()
+    const controller = new AbortController();
+    getAdminOverview(controller.signal)
       .then((overview) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (!overview) setError(true);
         else setData(overview);
       })
       .catch(() => {
-        if (!cancelled) setError(true);
+        if (!controller.signal.aborted) setError(true);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [attempt]);
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="space-y-6" role="status">
+        <span className="sr-only">Loading overview…</span>
+        <div aria-hidden="true" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Card key={i} className="border-border/70">
-              <CardContent className="h-24 animate-pulse rounded-xl bg-highlight" />
+              <CardContent className="h-24 motion-safe:animate-pulse rounded-xl bg-highlight" />
             </Card>
           ))}
         </div>
@@ -94,12 +94,16 @@ export function AdminOverviewDashboard() {
     return (
       <Card className="max-w-md border-border/80 bg-surface">
         <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <p className="text-sm font-medium text-heading">Could not load the overview</p>
+          <p role="alert" className="text-sm font-medium text-heading">Could not load the overview</p>
           <p className="text-xs text-text-muted">
             The admin data failed to load. You may not have admin access, or the
             service is unreachable.
           </p>
-          <Button onClick={() => window.location.reload()}>Retry</Button>
+          <Button onClick={() => {
+            setError(false);
+            setLoading(true);
+            setAttempt((value) => value + 1);
+          }}>Retry</Button>
         </CardContent>
       </Card>
     );

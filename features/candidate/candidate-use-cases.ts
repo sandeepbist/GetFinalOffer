@@ -13,9 +13,10 @@ import {
   RESUME_MIME, resumeFileSchema, resumeStatusSchema, resumeUploadSchema, resumeViewSchema,
 } from "./resume-contract";
 
-export async function getCandidateProfile(): Promise<CandidateProfileSummaryDTO | null> {
-  const res = await apiAdapter.get<CandidateProfileSummaryDTO>("/candidate");
-  return res.ok && res.data ? res.data : null;
+export async function getCandidateProfile(signal?: AbortSignal): Promise<CandidateProfileSummaryDTO | null> {
+  const res = await apiAdapter.get<CandidateProfileSummaryDTO | null>("/candidate", undefined, { signal });
+  if (!res.ok || res.data === undefined) throw new Error("Could not load candidate profile");
+  return res.data;
 }
 
 export function getCandidateFullById(id: string) {
@@ -76,7 +77,8 @@ export async function getAllCompanies({ requireSuccess = false } = {}): Promise<
 
 export async function getAllSkills(): Promise<SkillDTO[]> {
   const res = await apiAdapter.get<SkillDTO[]>("/skills");
-  return res.ok && res.data ? res.data : [];
+  if (!res.ok || !Array.isArray(res.data)) throw new Error("Could not load skills");
+  return res.data;
 }
 
 export async function requestCandidateVerification(

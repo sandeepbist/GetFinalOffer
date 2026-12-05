@@ -1,6 +1,38 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { RECRUITER_CREDENTIALS } from "./fixtures";
+import { loginAs, RECRUITER_CREDENTIALS } from "./fixtures";
+
+test("keeps the deletion receipt visible until sign-in navigation", async ({ page }) => {
+  let finishDeletion = () => {};
+  const deletion = new Promise<void>((resolve) => { finishDeletion = resolve; });
+  await page.route("**/api/candidate/account", async (route) => {
+    await deletion;
+    await route.fulfill({ status: 202, json: { success: true, data: { receipt: "fixture-receipt" } } });
+  });
+
+  await loginAs(page, "candidate");
+  await page.getByRole("button", { name: "Delete account" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete your account" });
+  await dialog.getByLabel("Current password").fill("fixture-password-only");
+  await dialog.getByRole("checkbox").check();
+  const requested = page.waitForRequest((request) =>
+    request.method() === "DELETE" && new URL(request.url()).pathname === "/api/candidate/account");
+  await dialog.getByRole("button", { name: "Permanently delete account" }).click();
+  try {
+    await requested;
+    await expect(dialog.getByRole("button", { name: "Permanently delete account" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
+  } finally {
+    finishDeletion();
+  }
+  const receipt = page.getByRole("dialog", { name: "Account deleted" });
+  await expect(receipt.getByText("fixture-receipt")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(receipt).toBeVisible();
+  await expect(receipt.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
+});
 
 test("candidate export and deletion invalidate active sessions and recruiter access", async ({ playwright, baseURL }) => {
   test.setTimeout(180_000);

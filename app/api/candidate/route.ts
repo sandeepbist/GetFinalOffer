@@ -37,32 +37,33 @@ export async function GET() {
     .where(eq(gfoCandidatesTable.userId, userId));
 
   if (!candidate) {
-    return successResponse(null);
+    return profileResponse(null);
   }
 
-  const skillRows = await db
-    .select({
-      skillId: gfoCandidateSkillsTable.skillId,
-      name: gfoSkillsLibraryTable.name,
-    })
-    .from(gfoCandidateSkillsTable)
-    .innerJoin(
-      gfoSkillsLibraryTable,
-      eq(gfoCandidateSkillsTable.skillId, gfoSkillsLibraryTable.id)
-    )
-    .where(eq(gfoCandidateSkillsTable.candidateUserId, userId));
-
-  const progressRows = await db
-    .select()
-    .from(gfoCandidateInterviewProgressTable)
-    .where(eq(gfoCandidateInterviewProgressTable.candidateUserId, userId));
-
-  const hiddenRows = await db
-    .select({
-      organisationId: gfoCandidateHiddenOrganisationsTable.organisationId,
-    })
-    .from(gfoCandidateHiddenOrganisationsTable)
-    .where(eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, userId));
+  const [skillRows, progressRows, hiddenRows, resumeUrl] = await Promise.all([
+    db
+      .select({
+        skillId: gfoCandidateSkillsTable.skillId,
+        name: gfoSkillsLibraryTable.name,
+      })
+      .from(gfoCandidateSkillsTable)
+      .innerJoin(
+        gfoSkillsLibraryTable,
+        eq(gfoCandidateSkillsTable.skillId, gfoSkillsLibraryTable.id)
+      )
+      .where(eq(gfoCandidateSkillsTable.candidateUserId, userId)),
+    db
+      .select()
+      .from(gfoCandidateInterviewProgressTable)
+      .where(eq(gfoCandidateInterviewProgressTable.candidateUserId, userId)),
+    db
+      .select({
+        organisationId: gfoCandidateHiddenOrganisationsTable.organisationId,
+      })
+      .from(gfoCandidateHiddenOrganisationsTable)
+      .where(eq(gfoCandidateHiddenOrganisationsTable.candidateUserId, userId)),
+    createResumeSignedUrl(candidate.resumeUrl),
+  ]);
 
   const summary: CandidateProfileSummaryDTO = {
     userId,
@@ -74,7 +75,7 @@ export async function GET() {
     verificationStatus: candidate.verificationStatus as VerificationStatus,
     // The owner sees a short-lived readable link; the stored value is the
     // private storage path, never a permanent public URL.
-    resumeUrl: (await createResumeSignedUrl(candidate.resumeUrl)) ?? "",
+    resumeUrl: resumeUrl ?? "",
     skillIds: skillRows.map((r) => r.skillId),
     skills: skillRows.map((r) => r.name),
     hiddenOrganisationIds: hiddenRows.map((r) => r.organisationId),
@@ -90,7 +91,13 @@ export async function GET() {
     })),
   };
 
-  return successResponse(summary);
+  return profileResponse(summary);
+}
+
+function profileResponse(profile: CandidateProfileSummaryDTO | null) {
+  const response = successResponse(profile);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
 function syncProfile(userId: string) {

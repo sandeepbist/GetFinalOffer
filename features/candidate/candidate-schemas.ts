@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import { createId } from "@paralleldrive/cuid2";
 import type { ExtractedSkill } from "@/workers/ingestion/ingestion-dto";
 
@@ -139,7 +139,11 @@ export const gfoCandidatesTable = pgTable("gfo_candidates", {
   verificationRequestedAt: timestamp("verification_requested_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, (table) => [
+  index("gfo_candidates_discoverable_order_idx")
+    .on(table.createdAt.desc().nullsFirst(), table.userId)
+    .where(sql`${table.discoverable} = true`),
+]);
 
 export const resumeStatusEnum = pgEnum("resume_status", [
   "uploading", "queued", "processing", "ready", "failed", "superseded",
@@ -212,7 +216,9 @@ export const gfoCandidateSkillsTable = pgTable("gfo_candidate_skills", {
     .references(() => gfoSkillsLibraryTable.id, { onDelete: "restrict" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (table) => [
+  index("gfo_candidate_skills_candidate_idx").on(table.candidateUserId),
+]);
 
 export const gfoSkillEvidenceTable = pgTable("gfo_skill_evidence", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
@@ -291,7 +297,11 @@ export const gfoCandidateInterviewProgressTable = pgTable(
     verificationRequestedAt: timestamp("verification_requested_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
-  }
+  },
+  (table) => [
+    index("gfo_candidate_interview_candidate_company_idx")
+      .on(table.candidateUserId, table.companyId),
+  ]
 );
 
 export const gfoVerificationRequestsTable = pgTable(

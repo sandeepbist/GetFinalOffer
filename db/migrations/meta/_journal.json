@@ -148,6 +148,13 @@
       "when": 1796420511310,
       "tag": "20261204214151_workflow_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796450882857,
+      "tag": "20261205060802_search_read_indexes",
+      "breakpoints": true
     }
   ]
 }

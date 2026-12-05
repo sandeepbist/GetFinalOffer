@@ -1,0 +1,3 @@
+CREATE INDEX "gfo_candidate_interview_candidate_company_idx" ON "gfo_candidate_interview_progress" USING btree ("candidate_user_id","company_id");--> statement-breakpoint
+CREATE INDEX "gfo_candidate_skills_candidate_idx" ON "gfo_candidate_skills" USING btree ("candidate_user_id");--> statement-breakpoint
+CREATE INDEX "gfo_candidates_discoverable_order_idx" ON "gfo_candidates" USING btree ("created_at" DESC NULLS FIRST,"user_id") WHERE "gfo_candidates"."discoverable" = true;

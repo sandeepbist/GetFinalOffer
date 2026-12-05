@@ -3,13 +3,6 @@ import type { CandidateSearchFilters } from "@/features/recruiter/candidates-dto
 import { toGraphSkillKey } from "@/lib/graph/normalize-skill";
 import { z } from "zod";
 
-interface ShadowProfile {
-    id: string;
-    exp: number;
-    loc: string;
-    role: string;
-}
-
 const SEARCH_POOL_KEY = "search:pool:all";
 const MAX_SEARCH_POOL_SIZE = 200;
 const indexedIds = z.array(z.string());
@@ -23,43 +16,28 @@ export class SearchEngine {
     ): Promise<{ ids: string[]; total: number }> {
         if (candidateIds.length === 0) return { ids: [], total: 0 };
 
+        const minYears = filters.minYears;
         const pipeline = redis.pipeline();
         for (const id of candidateIds) {
-            pipeline.hgetall(`candidate:shadow:${id}`);
+            const key = `candidate:shadow:${id}`;
+            if (minYears > 0) pipeline.hget(key, "exp");
+            else pipeline.type(key);
         }
 
         const rawShadows = await pipeline.exec();
-
-        const validCandidates: ShadowProfile[] = [];
-
-        rawShadows?.forEach((result, idx) => {
-            const [err, data] = result as [Error | null, Record<string, string>];
-            const id = candidateIds[idx];
-
-            if (!err && data && Object.keys(data).length > 0) {
-                validCandidates.push({
-                    id,
-                    exp: parseInt(data.exp || "0", 10),
-                    loc: data.loc || "",
-                    role: data.role || "",
-                });
-            }
-        });
-
-        const filtered = validCandidates.filter((c) => {
-            if (filters.minYears && c.exp < filters.minYears) {
-                return false;
-            }
-            return true;
+        const filtered = candidateIds.filter((_, index) => {
+            const reply = rawShadows?.[index];
+            if (!reply || reply[0] || typeof reply[1] !== "string") return false;
+            if (minYears === 0) return reply[1] === "hash";
+            const years = Number(reply[1]);
+            return Number.isInteger(years) && years >= minYears;
         });
 
         const total = filtered.length;
         const startIndex = (page - 1) * pageSize;
         const endIndex = startIndex + pageSize;
 
-        const pagedIds = filtered
-            .slice(startIndex, endIndex)
-            .map((c) => c.id);
+        const pagedIds = filtered.slice(startIndex, endIndex);
 
         return { ids: pagedIds, total };
     }

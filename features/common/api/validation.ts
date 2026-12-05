@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_CANDIDATE_SEARCH_LENGTH } from "@/features/recruiter/candidates-dto";
 
 export const paginationSchema = z.object({
     page: z.coerce.number().int().min(1).default(1),
@@ -6,7 +7,7 @@ export const paginationSchema = z.object({
 });
 
 export const candidateSearchSchema = paginationSchema.extend({
-    search: z.string().max(500).default(""),
+    search: z.string().max(MAX_CANDIDATE_SEARCH_LENGTH).default(""),
     minYears: z.coerce.number().int().min(0).max(50).default(0),
     companyId: z.string().trim().min(1).max(128).optional(),
 });

@@ -186,19 +186,19 @@ export async function searchCandidatesHybrid(
     pageSize: number,
     searchFilters: Omit<CandidateSearchFilters, "recruiterOrgId">,
     viewer: RecruiterViewer,
-    scheduleMetrics: (record: () => Promise<void>) => void | Promise<void> = (record) => record(),
+    schedule: (work: () => Promise<void>) => void | Promise<void> = (work) => work(),
 ): Promise<SearchResult> {
     const filters = { ...searchFilters, recruiterOrgId: viewer.organisationId };
 
     if (!query.trim()) {
-        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetricDefaults()));
+        await schedule(() => safeRecordGraphMetrics(graphMetricDefaults()));
         return getBrowseResults(filters, viewer, page, pageSize);
     }
 
     const cached = await SemanticCache.findExact(query, filters);
     if (cached) {
         const metrics = graphMetricDefaults();
-        await scheduleMetrics(() => safeRecordGraphMetrics(metrics));
+        await schedule(() => safeRecordGraphMetrics(metrics));
         return getCachedResults(cached, filters, viewer, page, pageSize, metrics);
     }
 
@@ -240,11 +240,8 @@ export async function searchCandidatesHybrid(
 
                 hydratedLive.data = await crossEncoderRerank(query, hydratedLive.data);
 
-                if (page === 1) {
-                    SemanticCache.set(query, filters, hydratedLive.data).catch(console.error);
-                }
-
-                await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+                await schedule(() => SemanticCache.set(query, filters, hydratedLive.data));
+                await schedule(() => safeRecordGraphMetrics(graphMetrics));
                 return toSearchResponse(hydratedLive.data, viewer, graphMetrics, { page, pageSize });
             }
         }
@@ -259,7 +256,7 @@ export async function searchCandidatesHybrid(
 
         const semanticCached = await SemanticCache.findSemantic(queryVector, filters);
         if (semanticCached) {
-            await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+            await schedule(() => safeRecordGraphMetrics(graphMetrics));
             return getCachedResults(semanticCached, filters, viewer, page, pageSize, graphMetrics);
         }
 
@@ -311,18 +308,17 @@ export async function searchCandidatesHybrid(
         }
 
         if (page === 1 && hydratedMatches.data.length > 0) {
-            SemanticCache.set(query, filters, hydratedMatches.data, queryVector)
-                .catch((err) => console.error("Cache Write Error", err));
+            await schedule(() => SemanticCache.set(query, filters, hydratedMatches.data, queryVector));
         }
 
         graphMetrics.blendVariant = pageCandidates[0]?.blendVariant;
-        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+        await schedule(() => safeRecordGraphMetrics(graphMetrics));
 
         return toSearchResponse(hydratedMatches.data, viewer, graphMetrics, { page, pageSize });
 
     } catch (error) {
         graphMetrics.graphFallbackUsed = true;
-        await scheduleMetrics(() => safeRecordGraphMetrics(graphMetrics));
+        await schedule(() => safeRecordGraphMetrics(graphMetrics));
         throw error;
     }
 }

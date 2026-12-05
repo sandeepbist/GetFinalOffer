@@ -38,5 +38,10 @@ export async function getVisibleCandidates(
     throw new CandidateSearchError(message, res.status);
   }
 
-  return res.data!;
+  const result = res.data;
+  if (!result || !Array.isArray(result.data) || !Number.isSafeInteger(result.total) || result.total < 0) {
+    throw new CandidateSearchError("Search returned an invalid response", 502);
+  }
+
+  return result;
 }

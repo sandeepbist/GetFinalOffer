@@ -42,7 +42,7 @@ import { LoadingIndicator } from "@/components/ui/loading-indicator";
 import { CandidateProfileModal } from "@/features/contacts/components/CandidateProfileModal";
 import { SavedSearchMenu } from "@/features/recruiter/saved-searches/SavedSearchMenu";
 import { CandidateSearchError, getVisibleCandidates } from "@/features/recruiter/candidates-use-cases";
-import type { CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
+import { MAX_CANDIDATE_SEARCH_LENGTH, type CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
 import { getAllCompanies } from "@/features/candidate/candidate-use-cases";
 
 import { trackSearch, trackCandidateClick } from "@/features/analytics/analytics-use-cases";
@@ -275,11 +275,13 @@ const CandidateResultsList = memo(function CandidateResultsList({
   candidates,
   query,
   userId,
+  rankOffset,
   onSelect,
 }: {
   candidates: CandidateSummaryDTO[];
   query: string;
   userId: string;
+  rankOffset: number;
   onSelect: (candidate: CandidateSummaryDTO) => void;
 }) {
   return (
@@ -359,7 +361,7 @@ const CandidateResultsList = memo(function CandidateResultsList({
                 aria-label={`View profile for ${c.name}`}
                 onClick={() => {
                   onSelect(c);
-                  trackCandidateClick(userId, { candidateId: c.id, rankPosition: index + 1 });
+                  trackCandidateClick(userId, { candidateId: c.id, rankPosition: rankOffset + index + 1 });
                 }}
               >
                 <Eye className="mr-2 h-4 w-4" />
@@ -381,6 +383,9 @@ export default function CandidateSearch({ userId }: { userId: string }) {
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const filtersTrigger = useRef<HTMLButtonElement>(null);
+  const resultsRegion = useRef<HTMLElement>(null);
+  const pagination = useRef<HTMLElement>(null);
+  const paginationRequest = useRef<SearchRequest | null>(null);
 
   const query = search.trim();
   const isTyping = query !== request.query;
@@ -464,14 +469,38 @@ export default function CandidateSearch({ userId }: { userId: string }) {
     return () => controller.abort();
   }, [isTyping, isSettled, request, userId]);
 
-  const { data: availableCompanies, loading: companiesLoading, error: companiesError } =
-    useCachedFetch("search-companies", getAllCompanies, {
+  useEffect(() => {
+    if (isTyping || paginationRequest.current !== request) {
+      paginationRequest.current = null;
+      return;
+    }
+    if (!isSettled) return;
+    paginationRequest.current = null;
+    const focused = document.activeElement;
+    if (!searchError && (focused === document.body || pagination.current?.contains(focused))) {
+      resultsRegion.current?.focus();
+    }
+  }, [isTyping, isSettled, request, searchError]);
+
+  const { data: availableCompanies, loading: companiesLoading, error: companiesError, refresh: retryCompanies } =
+    useCachedFetch("search-companies", () => getAllCompanies({ requireSuccess: true }), {
       enabled: filtersOpened || companyId !== null,
     });
   const activeFilterCount = (minYears !== null ? 1 : 0) + (companyId !== null ? 1 : 0);
   const selectedCompanyName = availableCompanies?.find((company) => company.id === companyId)?.name;
   const total = results?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  function changePage(page: number) {
+    const next = { ...request, page };
+    paginationRequest.current = next;
+    setRequest(next);
+  }
+
+  function removeFilter(filter: "minYears" | "companyId") {
+    setRequest((previous) => ({ ...previous, [filter]: null, query, page: 1 }));
+    filtersTrigger.current?.focus();
+  }
 
   function clearSearch() {
     setSearch("");
@@ -518,6 +547,7 @@ export default function CandidateSearch({ userId }: { userId: string }) {
                 ref={searchInput}
                 aria-label="Search candidates"
                 placeholder="Search by role, skills, or specific experience..."
+                maxLength={MAX_CANDIDATE_SEARCH_LENGTH}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 className="h-10 border-border/80 bg-background/80 pr-10"
@@ -597,13 +627,22 @@ export default function CandidateSearch({ userId }: { userId: string }) {
                     Company
                   </AccordionTrigger>
                   <AccordionContent>
+                    {companiesError && (
+                      <div className="flex items-center justify-between gap-2 px-3 py-2">
+                        <p role="status" className="text-xs text-text-muted">Could not load companies.</p>
+                        <Button type="button" size="sm" variant="outline" disabled={companiesLoading} onClick={retryCompanies}>
+                          Retry companies
+                        </Button>
+                      </div>
+                    )}
                     <Command>
                       <CommandInput aria-label="Filter by company" placeholder="Filter by company..." />
                       <CommandList className="max-h-40 overflow-auto">
-                        <CommandEmpty role="status">
-                          {companiesLoading ? "Loading companies…" : companiesError
-                            ? "Could not load companies." : "No matching companies."}
-                        </CommandEmpty>
+                        {!companiesError && (
+                          <CommandEmpty role="status">
+                            {companiesLoading ? "Loading companies…" : "No matching companies."}
+                          </CommandEmpty>
+                        )}
                         {availableCompanies?.map((company) => {
                           const selected = company.id === companyId;
                           return (
@@ -644,10 +683,18 @@ export default function CandidateSearch({ userId }: { userId: string }) {
         </div>
         {activeFilterCount > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Active filters" role="group">
-            {minYears !== null && <Badge variant="secondary">{minYears}+ years</Badge>}
+            {minYears !== null && (
+              <Badge asChild variant="secondary">
+                <button type="button" aria-label="Remove experience filter" onClick={() => removeFilter("minYears")}>
+                  {minYears}+ years <X aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
             {companyId && (
-              <Badge variant="secondary" className="max-w-full whitespace-normal [overflow-wrap:anywhere]">
-                {selectedCompanyName ?? "Company filter"}
+              <Badge asChild variant="secondary" className="max-w-full whitespace-normal [overflow-wrap:anywhere]">
+                <button type="button" aria-label="Remove company filter" onClick={() => removeFilter("companyId")}>
+                  {selectedCompanyName ?? "Company filter"} <X aria-hidden="true" />
+                </button>
               </Badge>
             )}
             <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>
@@ -691,7 +738,7 @@ export default function CandidateSearch({ userId }: { userId: string }) {
         )}
       </div>
 
-      <section aria-label="Candidate results" aria-busy={isPending}>
+      <section ref={resultsRegion} tabIndex={-1} aria-label="Candidate results" aria-busy={isPending} className="scroll-mt-24">
         {!results && isPending && (
           <div className="space-y-4" aria-hidden="true">
             {Array.from({ length: 3 }, (_, index) => (
@@ -717,6 +764,7 @@ export default function CandidateSearch({ userId }: { userId: string }) {
             candidates={results.candidates}
             query={results.request.query}
             userId={userId}
+            rankOffset={(results.request.page - 1) * pageSize}
             onSelect={setSelectedCandidate}
           />
         )}
@@ -742,12 +790,12 @@ export default function CandidateSearch({ userId }: { userId: string }) {
       </section>
 
       {results && totalPages > 1 && (
-        <nav aria-label="Candidate result pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 pt-4">
+        <nav ref={pagination} aria-label="Candidate result pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 pt-4">
           <Button
             variant="outline"
             size="sm"
             disabled={isPending || !!searchError || results.request.page <= 1}
-            onClick={() => setRequest((previous) => ({ ...previous, page: previous.page - 1 }))}
+            onClick={() => changePage(results.request.page - 1)}
           >
             Previous
           </Button>
@@ -758,7 +806,7 @@ export default function CandidateSearch({ userId }: { userId: string }) {
             variant="outline"
             size="sm"
             disabled={isPending || !!searchError || results.request.page >= totalPages}
-            onClick={() => setRequest((previous) => ({ ...previous, page: previous.page + 1 }))}
+            onClick={() => changePage(results.request.page + 1)}
           >
             Next
           </Button>

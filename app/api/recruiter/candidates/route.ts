@@ -32,7 +32,10 @@ async function searchCandidates(req: NextRequest) {
     const { success, limit, reset, remaining } = await limitOrPassThrough(searchLimiter, userId);
     if (!success) return ApiErrors.rateLimited(limit, remaining, reset);
 
-    const parsed = parseSearchParams(req.nextUrl.searchParams, candidateSearchSchema);
+    const params = new URLSearchParams(req.nextUrl.searchParams);
+    const legacyCompany = params.get("company")?.trim();
+    if (legacyCompany && !params.has("companyId")) params.set("companyId", legacyCompany);
+    const parsed = parseSearchParams(params, candidateSearchSchema);
 
     if ("error" in parsed) {
       const errors = parsed.error.issues.map((e) => ({
@@ -42,8 +45,7 @@ async function searchCandidates(req: NextRequest) {
       return ApiErrors.validationError(errors);
     }
 
-    const { search, minYears, page, pageSize, companyId: parsedCompanyId } = parsed;
-    const companyId = parsedCompanyId ?? req.nextUrl.searchParams.get("company") ?? undefined;
+    const { search, minYears, page, pageSize, companyId } = parsed;
 
     const viewer = await getRecruiterViewer(userId);
     if (!viewer) {

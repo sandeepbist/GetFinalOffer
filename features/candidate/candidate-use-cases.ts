@@ -67,9 +67,11 @@ export async function updateCandidateResume(action: "complete" | "retry", id: st
   return resumeStatusSchema.parse(res.data);
 }
 
-export async function getAllCompanies(): Promise<CompanyDTO[]> {
+export async function getAllCompanies({ requireSuccess = false } = {}): Promise<CompanyDTO[]> {
   const res = await apiAdapter.get<CompanyDTO[]>("/companies");
-  return res.ok && res.data ? res.data : [];
+  if (res.ok && Array.isArray(res.data)) return res.data;
+  if (requireSuccess) throw new Error("Could not load companies");
+  return [];
 }
 
 export async function getAllSkills(): Promise<SkillDTO[]> {

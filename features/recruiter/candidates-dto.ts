@@ -1,5 +1,7 @@
 import type { RecruiterPreferences } from "@/features/candidate/discovery-preferences";
 
+export const MAX_CANDIDATE_SEARCH_LENGTH = 500;
+
 export interface CandidateSummaryDTO {
   id: string;
   name: string;

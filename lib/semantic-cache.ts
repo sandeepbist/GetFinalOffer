@@ -18,8 +18,9 @@ function getRestRedis(): Redis | undefined {
 
 const CACHE_TTL_SECONDS = 60 * 60 * 24;
 const FALLBACK_TTL_SECONDS = 60;
-const CACHE_PREFIX = "search:cache:v2";
+const CACHE_PREFIX = "search:cache:v3";
 const MEMBER_PREFIX = "search:cache:member";
+const ORGANISATION_MEMBER_PREFIX = "search:cache:v2:organisation";
 const SEMANTIC_THRESHOLD = 0.95;
 
 // Only ranking metadata crosses the cache boundary. Profile data and consent
@@ -46,7 +47,7 @@ const vectorMetadata = z.object({ cacheKey: z.string(), scope: z.string() });
 
 function cacheScope(filters: CandidateSearchFilters): string {
     return createHash("sha256")
-        .update(JSON.stringify([filters.recruiterOrgId, filters.minYears, filters.companyId]))
+        .update(JSON.stringify([CACHE_PREFIX, filters.recruiterOrgId, filters.minYears, filters.companyId]))
         .digest("hex");
 }
 
@@ -76,12 +77,10 @@ function getVectorIndex(): Index | null {
 }
 
 export class SemanticCache {
-    private static normalize(query: string): string {
-        return query.trim().toLowerCase().replace(/[^\w\s]/gi, "").replace(/\s+/g, " ");
-    }
-
     private static getExactKey(query: string, filters: CandidateSearchFilters): string {
-        return `${CACHE_PREFIX}:exact:${cacheScope(filters)}:${this.normalize(query)}`;
+        const normalized = query.trim().toLowerCase().normalize("NFC").replace(/\s+/g, " ");
+        const queryHash = createHash("sha256").update(normalized).digest("hex");
+        return `${CACHE_PREFIX}:exact:${cacheScope(filters)}:${queryHash}`;
     }
 
     static async findExact(
@@ -107,18 +106,27 @@ export class SemanticCache {
             if (!redis || !index) return null;
 
             const scope = cacheScope(filters);
-            const [result] = await index.query({
+            const matches = await index.query({
                 vector: queryEmbedding,
-                topK: 1,
+                topK: 3,
                 includeMetadata: true,
                 filter: `scope = '${scope}'`,
             });
 
-            if (result && result.score >= SEMANTIC_THRESHOLD) {
+            const keys = matches.flatMap((result) => {
+                if (result.score < SEMANTIC_THRESHOLD) return [];
                 const { data } = vectorMetadata.safeParse(result.metadata);
                 if (data?.scope === scope && data.cacheKey.startsWith(`${CACHE_PREFIX}:exact:${scope}:`)) {
-                    const ranks = await readRanks(redis, data.cacheKey);
-                    if (ranks?.some(rank => rank.crossEncoderScore !== undefined)) return ranks;
+                    return [data.cacheKey];
+                }
+                return [];
+            });
+            if (keys.length > 0) {
+                for (const value of await redis.mget(...keys)) {
+                    const result = cachedRanks.safeParse(value);
+                    if (result.success && result.data.some(rank => rank.crossEncoderScore !== undefined)) {
+                        return result.data;
+                    }
                 }
             }
 
@@ -146,7 +154,7 @@ export class SemanticCache {
             pipeline.set(key, ranks, reranked ? { ex: CACHE_TTL_SECONDS } : { ex: FALLBACK_TTL_SECONDS, nx: true });
             const members = [
                 ...ranks.map(({ id }) => `${MEMBER_PREFIX}:${id}`),
-                `${CACHE_PREFIX}:organisation:${filters.recruiterOrgId}`,
+                `${ORGANISATION_MEMBER_PREFIX}:${filters.recruiterOrgId}`,
             ];
             for (const member of members) {
                 pipeline.sadd(member, key);
@@ -179,7 +187,7 @@ export class SemanticCache {
     }
 
     static invalidateOrganisation(organisationId: string): Promise<void> {
-        return this.invalidateMember(`${CACHE_PREFIX}:organisation:${organisationId}`);
+        return this.invalidateMember(`${ORGANISATION_MEMBER_PREFIX}:${organisationId}`);
     }
 
     private static async invalidateMember(memberKey: string): Promise<void> {

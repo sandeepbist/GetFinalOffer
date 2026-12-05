@@ -8,9 +8,9 @@ class AnalyticsRepository {
     private flushTimer: NodeJS.Timeout | null = null;
 
     constructor() {
-        if (typeof window !== "undefined") {
-            window.addEventListener("beforeunload", () => {
-                this.flush(true);
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) void this.flush(true);
             });
         }
     }
@@ -44,15 +44,14 @@ class AnalyticsRepository {
 
             if (useBeacon && navigator.sendBeacon) {
                 const blob = new Blob([body], { type: "application/json" });
-                navigator.sendBeacon("/api/analytics/batch", blob);
-            } else {
-                await fetch("/api/analytics/batch", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: body,
-                    keepalive: true,
-                });
+                if (navigator.sendBeacon("/api/analytics/batch", blob)) return;
             }
+            await fetch("/api/analytics/batch", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body,
+                keepalive: true,
+            });
         } catch (error) {
             console.error("Failed to flush analytics batch", error);
         }

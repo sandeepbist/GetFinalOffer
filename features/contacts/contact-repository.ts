@@ -48,11 +48,11 @@ export async function getRecruiterContacts(): Promise<
   }
 }
 
-export async function getCandidateInvites(): Promise<
+export async function getCandidateInvites(signal?: AbortSignal): Promise<
   ApiResponse<CandidateInviteDTO[]>
 > {
   try {
-    const res = await fetch("/api/contacts?type=candidate");
+    const res = await fetch("/api/contacts?type=candidate", { signal });
     if (!res.ok) {
       return {
         ok: false,

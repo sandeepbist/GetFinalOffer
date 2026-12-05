@@ -10,26 +10,29 @@ export function useCandidateResume(userId: string | null) {
     if (!userId) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 3000;
 
     const refresh = async () => {
       try {
         const view = await getCandidateResume(controller.signal);
         if (controller.signal.aborted) return;
         setSnapshot({ userId, view });
+        retryDelay = 3000;
         if (view.resume?.status !== "queued" && view.resume?.status !== "processing") return;
       } catch {
         if (controller.signal.aborted) return;
+        retryDelay = Math.min(retryDelay * 2, 30_000);
       }
-      timer = setTimeout(refresh, 3000);
+      if (!document.hidden) timer = setTimeout(refresh, retryDelay);
     };
 
-    const refreshOnFocus = () => setResumeRevision((revision) => revision + 1);
-    window.addEventListener("focus", refreshOnFocus);
-    void refresh();
+    const refreshOnVisibility = () => setResumeRevision((revision) => revision + 1);
+    document.addEventListener("visibilitychange", refreshOnVisibility);
+    if (!document.hidden) void refresh();
     return () => {
       controller.abort();
       clearTimeout(timer);
-      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshOnVisibility);
     };
   }, [userId, resumeRevision]);
 

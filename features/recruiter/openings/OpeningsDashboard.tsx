@@ -29,14 +29,16 @@ export function OpeningsDashboard({ openings, selected, shortlist, candidate }: 
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const alreadyShortlisted = shortlist?.entries.some((entry) => entry.id === candidate?.id);
 
-  async function mutate(operation: () => Promise<void>) {
+  async function mutate(operation: () => Promise<string | void>) {
     setSaving(true);
     setMessage("");
     try {
-      await operation();
+      const destination = await operation();
       setMessage("Changes saved.");
-      router.refresh();
+      if (destination) window.location.assign(destination);
+      else router.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save changes.");
     } finally {
@@ -46,7 +48,8 @@ export function OpeningsDashboard({ openings, selected, shortlist, candidate }: 
 
   async function saveOpening(event: FormEvent<HTMLFormElement>, id?: string) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const parsed = openingFields.safeParse({ title: form.get("title"), requirements: form.get("requirements") });
     if (!parsed.success) {
       setMessage("Enter a title and check the requirements length.");
@@ -60,7 +63,8 @@ export function OpeningsDashboard({ openings, selected, shortlist, candidate }: 
       } else {
         const result = await api.post<{ id: string }>("/recruiter/openings", parsed.data);
         if (!result.ok || !result.data?.id) throw new Error("Could not create opening.");
-        router.push(openingHref(result.data.id, candidate?.id));
+        formElement.reset();
+        return openingHref(result.data.id, candidate?.id);
       }
     });
   }
@@ -93,7 +97,7 @@ export function OpeningsDashboard({ openings, selected, shortlist, candidate }: 
             <ul className="space-y-1">
               {openings.map((opening) => (
                 <li key={opening.id}>
-                  <Link href={openingHref(opening.id, candidate?.id)} aria-current={selected?.id === opening.id ? "page" : undefined}
+                  <Link href={openingHref(opening.id, candidate?.id)} prefetch={false} aria-current={selected?.id === opening.id ? "page" : undefined}
                     className="block rounded-md p-2 text-sm hover:bg-highlight aria-[current=page]:bg-highlight">
                     {opening.title}
                   </Link>
@@ -128,7 +132,10 @@ export function OpeningsDashboard({ openings, selected, shortlist, candidate }: 
               <Button type="submit" size="sm" variant="outline" disabled={saving}>Save opening</Button>
             </form>
             <h2 className="text-lg font-semibold">Shared shortlist</h2>
-            {candidate && (
+            {candidate && alreadyShortlisted && (
+              <p className="text-sm text-text-muted">{candidate.name} is already on this shortlist.</p>
+            )}
+            {candidate && !alreadyShortlisted && (
               <Button size="sm" disabled={saving} onClick={() => changeEntry({ action: "add", candidateId: candidate.id })}>
                 Add {candidate.name} to this shortlist
               </Button>

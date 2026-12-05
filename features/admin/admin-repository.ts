@@ -7,8 +7,8 @@ import type {
   VerificationDecisionDTO,
 } from "./admin-dto";
 
-export async function getAdminOverview(): Promise<AdminOverviewDTO | null> {
-  const res = await apiAdapter.get<AdminOverviewDTO>("/admin/overview");
+export async function getAdminOverview(signal?: AbortSignal): Promise<AdminOverviewDTO | null> {
+  const res = await apiAdapter.get<AdminOverviewDTO>("/admin/overview", undefined, { signal });
   return res.ok && res.data ? res.data : null;
 }
 

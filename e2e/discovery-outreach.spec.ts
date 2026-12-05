@@ -1,6 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
-import { RECRUITER_CREDENTIALS } from "./fixtures";
+import { expect, test, RECRUITER_CREDENTIALS } from "./fixtures";
+
+test("clears the opening draft after creation and shows existing shortlist membership", async ({ recruiterPage: page, playwright, baseURL }) => {
+  const candidate = await playwright.request.newContext({ baseURL });
+  try {
+    const signup = await candidate.post("/api/auth/sign-up/email", {
+      data: { name: "Shortlist Fixture", email: `shortlist-${randomUUID()}@example.test`, password: "fixture-password-only" },
+    });
+    await expect(signup).toBeOK();
+    const { user: { id: candidateId } } = await signup.json();
+    await expect(await candidate.post("/api/candidate", {
+      data: { professionalTitle: "Engineer", yearsExperience: 4, location: "Remote" },
+    })).toBeOK();
+
+    await page.goto("/recruiter/openings?candidate=" + candidateId);
+    const title = page.getByRole("textbox", { name: "Job title", exact: true });
+    await title.fill("Workflow Lead");
+    await page.getByRole("button", { name: "Create opening" }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.has("opening") && url.searchParams.get("candidate") === candidateId);
+    await expect(page.getByRole("textbox", { name: "Opening title" })).toHaveValue("Workflow Lead");
+    await expect(title).toHaveValue("");
+    await page.getByRole("button", { name: "Add Shortlist Fixture to this shortlist" }).click();
+    await expect(page.getByText("Shortlist Fixture is already on this shortlist.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add Shortlist Fixture to this shortlist" })).toHaveCount(0);
+  } finally {
+    await candidate.dispose();
+  }
+});
 
 test("discovery pause and invite blocking apply to recruiter workflows", async ({ playwright, baseURL }) => {
   test.setTimeout(180_000);

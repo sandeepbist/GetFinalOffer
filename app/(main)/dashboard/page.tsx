@@ -21,7 +21,7 @@ export default async function DashboardPage() {
           Join as a recruiter
         </Link>
       </div>
-      <CandidateDashboard user={user} />
+      <CandidateDashboard key={user.id} user={user} />
     </>
   ) : (
     <RecruiterDashboard key={user.id} user={user} />

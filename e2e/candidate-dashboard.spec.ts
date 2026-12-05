@@ -1,5 +1,29 @@
 import { test, expect, loginAs, waitForPageLoad } from './fixtures';
 
+test('recovers profile and invite failures independently', async ({ page }) => {
+    let profileAvailable = false;
+    let invitesAvailable = false;
+    await page.route('**/api/candidate', async (route) => {
+        if (profileAvailable) await route.fulfill({ json: { success: true, data: null } });
+        else await route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+    });
+    await page.route('**/api/contacts?type=candidate', async (route) => {
+        if (invitesAvailable) await route.fulfill({ json: [] });
+        else await route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+    });
+
+    await loginAs(page, 'candidate');
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load your profile' })).toBeVisible();
+    profileAvailable = true;
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Delete account' })).toBeVisible();
+    await expect(page.getByText('Could not load recruiter invites.')).toBeVisible();
+    invitesAvailable = true;
+    await page.getByRole('button', { name: 'Retry invites' }).click();
+    await expect(page.getByText('Could not load recruiter invites.')).toHaveCount(0);
+    await expect(page.getByText('Loading recruiter invites…')).toHaveCount(0);
+});
+
 test.describe('Candidate Dashboard', () => {
     test.beforeEach(async ({ page }) => {
         await loginAs(page, 'candidate');
@@ -35,11 +59,7 @@ test.describe('Candidate Dashboard', () => {
         await expect(signOutButton).toBeVisible();
 
         await signOutButton.click();
-        await page.waitForTimeout(2000);
-
-        // Should redirect to landing or auth page
-        const url = page.url();
-        expect(url.includes('/auth') || url === '/' || url.endsWith(':3000/')).toBe(true);
+        await expect(page).toHaveURL((url) => url.pathname === '/' || url.pathname === '/auth');
     });
 
     test('should toggle dark mode', async ({ page }) => {

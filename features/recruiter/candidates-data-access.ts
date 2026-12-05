@@ -402,7 +402,8 @@ async function hydrateCandidates(
                     gfoSkillsLibraryTable,
                     eq(gfoSkillsLibraryTable.id, gfoCandidateSkillsTable.skillId)
                 )
-                .where(inArray(gfoCandidateSkillsTable.candidateUserId, userIds)),
+                .where(inArray(gfoCandidateSkillsTable.candidateUserId, userIds))
+                .orderBy(asc(gfoCandidateSkillsTable.createdAt), asc(gfoCandidateSkillsTable.id)),
             db
                 .select({
                     id: gfoCandidateInterviewProgressTable.id,
@@ -422,7 +423,7 @@ async function hydrateCandidates(
                     eq(gfoCompaniesTable.id, gfoCandidateInterviewProgressTable.companyId)
                 )
                 .where(inArray(gfoCandidateInterviewProgressTable.candidateUserId, userIds))
-                .orderBy(desc(gfoCandidateInterviewProgressTable.dateCleared)),
+                .orderBy(desc(gfoCandidateInterviewProgressTable.dateCleared), asc(gfoCandidateInterviewProgressTable.id)),
         ]);
 
         skillsRows.forEach((s) => {

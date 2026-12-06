@@ -96,33 +96,69 @@ test.describe('Recruiter Dashboard', () => {
 test('keeps recruiter actions available during outreach loading and pages the list', async ({ page }) => {
     let releaseOutreach: () => void = () => {};
     const delayedOutreach = new Promise<void>(resolve => { releaseOutreach = resolve; });
+    const requestedPages: (string | null)[] = [];
+    let pageTwoAvailable = false;
+    let total = 21;
     const contacts = Array.from({ length: 21 }, (_, index) => ({
         id: `outreach-${index + 1}`,
         candidateId: `candidate-${index + 1}`,
         candidateName: `Fixture candidate ${index + 1}`,
         candidateTitle: 'Platform Engineer',
         contactedAt: '2026-01-01T00:00:00.000Z',
-        status: 'pending',
+        status: index === 0 ? 'accepted' : index === 1 ? 'rejected' : 'pending',
     }));
-    await page.route('**/api/contacts?type=recruiter', async (route) => {
-        await delayedOutreach;
-        await route.fulfill({ json: contacts });
+    await page.route((url) => url.pathname === '/api/contacts' && url.searchParams.get('type') === 'recruiter', async (route) => {
+        const requestedPage = new URL(route.request().url()).searchParams.get('page');
+        requestedPages.push(requestedPage);
+        if (requestedPage === '1') await delayedOutreach;
+        if (requestedPage === '2' && !pageTwoAvailable) {
+            await route.fulfill({ status: 503 });
+            return;
+        }
+        const start = requestedPage === '2' ? 20 : 0;
+        await route.fulfill({
+            json: {
+                contacts: contacts.slice(start, Math.min(start + 20, total)),
+                total,
+                counts: { accepted: 1, pending: total - 2, rejected: 1 },
+            },
+        });
     });
 
     try {
         await loginAs(page, 'recruiter');
         await expect(page.getByRole('link', { name: 'Open Candidate Search' })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Job openings' })).toBeVisible();
         await expect(page.getByRole('status').filter({ hasText: 'Loading outreach' })).toBeVisible();
     } finally {
         releaseOutreach();
     }
 
     await expect(page.getByText('Showing 1–20 of 21 invites')).toBeVisible();
+    expect([...new Set(requestedPages)]).toEqual(['1']);
+    await expect(page.getByText('Fixture candidate 1', { exact: true })).toBeVisible();
     await expect(page.getByText('Fixture candidate 21', { exact: true })).toHaveCount(0);
-    await page.getByRole('navigation', { name: 'Outreach pages' }).getByRole('button', { name: 'Next' }).click();
+    const pagination = page.getByRole('navigation', { name: 'Outreach pages' });
+    await pagination.getByRole('button', { name: 'Next' }).click();
     await expect(page.getByRole('heading', { name: 'Recent Outreach' })).toBeFocused();
+    await expect(page.getByText('Could not load outreach.')).toBeVisible();
+    expect(requestedPages.at(-1)).toBe('2');
+    await expect(page.getByText('Fixture candidate 1', { exact: true })).toHaveCount(0);
+
+    pageTwoAvailable = true;
+    await page.getByRole('button', { name: 'Retry outreach' }).click();
     await expect(page.getByText('Showing 21 of 21 invites')).toBeVisible();
     await expect(page.getByText('Fixture candidate 21', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Outreach summary' }).getByText('19', { exact: true })).toBeVisible();
+    expect(requestedPages.slice(-2)).toEqual(['2', '2']);
+
+    await pagination.getByRole('button', { name: 'Previous' }).click();
+    await expect(page.getByText('Showing 1–20 of 21 invites')).toBeVisible();
+    total = 20;
+    await pagination.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByText('Showing 1–20 of 20 invites')).toBeVisible();
+    expect(requestedPages.slice(-2)).toEqual(['2', '1']);
+    await expect(pagination).toHaveCount(0);
 });
 
 test.describe('Recruiter Candidate Search', () => {

@@ -11,9 +11,8 @@ import { Separator } from "@/components/ui/separator";
 import { LoadingIndicator } from "@/components/ui/loading-indicator";
 import { toast } from "sonner";
 import { Briefcase, CalendarDays, Mail, MapPin, ShieldCheck, Sparkles } from "lucide-react";
-import { recruiterContactsCacheKey, sendInvite } from "@/features/contacts/contact-use-cases";
+import { sendInvite } from "@/features/contacts/contact-use-cases";
 import { trackProfileView } from "@/features/analytics/analytics-use-cases";
-import { invalidateCache, invalidateCacheByPrefix } from "@/hooks/use-cached-fetch";
 import { useSession } from "@/lib/auth/auth-client";
 import { availabilityOptions, workPreferences } from "@/features/candidate/discovery-preferences";
 import type { CandidateProfilePreviewDTO, CandidateSummaryDTO } from "@/features/recruiter/candidates-dto";
@@ -87,13 +86,6 @@ export function CandidateProfileModal({ candidate, open, onClose }: Props) {
     }
 
     toast.success("Invite sent");
-    // The recruiter dashboard reads contacts from a 30s cache; a fresh invite
-    // must be visible there immediately.
-    if (session?.user?.id) {
-      invalidateCache(recruiterContactsCacheKey(session.user.id));
-    } else {
-      invalidateCacheByPrefix("recruiter-contacts:");
-    }
     onClose();
   };
 

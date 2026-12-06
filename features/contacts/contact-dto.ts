@@ -22,6 +22,14 @@ export interface RecruiterContactDTO {
   contactedAt: string;
 }
 
+export const RECRUITER_OUTREACH_PAGE_SIZE = 20;
+
+export interface RecruiterOutreachPageDTO {
+  contacts: RecruiterContactDTO[];
+  total: number;
+  counts: Record<ContactStatus, number>;
+}
+
 export interface CandidateInviteDTO {
   id: string;
   recruiterName: string;

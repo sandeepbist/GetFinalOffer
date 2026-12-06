@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import db from "@/db";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { gfoCandidatesTable, gfoContactsTable } from "@/db/schemas";
+import { gfoCandidatesTable, gfoContactDetailsTable, gfoContactsTable, gfoUserTable } from "@/db/schemas";
+import {
+  RECRUITER_OUTREACH_PAGE_SIZE,
+  type RecruiterContactDTO,
+  type RecruiterOutreachPageDTO,
+} from "@/features/contacts/contact-dto";
 import { createRecruiterInvite, updateCandidateInvite } from "@/features/contacts/invite-store";
 import { candidateVisibleToOrganisation, getRecruiterViewer } from "@/features/recruiter/candidate-access";
 
@@ -13,6 +18,7 @@ const responseInput = z.object({
   status: z.enum(["accepted", "rejected", "blocked", "reported"]),
 }).strict();
 const privateHeaders = { "Cache-Control": "private, no-store" };
+const outreachPage = z.string().regex(/^[1-9]\d{0,5}$/).transform(Number);
 
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser().catch(() => null);
@@ -36,7 +42,62 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET() {
+function recruiterContacts(where: SQL | undefined) {
+  return db.select({
+    id: gfoContactsTable.id,
+    candidateId: gfoContactsTable.candidateUserId,
+    candidateName: gfoUserTable.name,
+    candidateTitle: gfoCandidatesTable.professionalTitle,
+    status: gfoContactDetailsTable.status,
+    emailState: gfoContactDetailsTable.emailState,
+    contactedAt: gfoContactsTable.contactedAt,
+    outreachCreatedAt: gfoContactsTable.createdAt,
+  })
+    .from(gfoContactsTable)
+    .innerJoin(gfoCandidatesTable, eq(gfoCandidatesTable.userId, gfoContactsTable.candidateUserId))
+    .innerJoin(gfoUserTable, eq(gfoUserTable.id, gfoCandidatesTable.userId))
+    .leftJoin(gfoContactDetailsTable, eq(gfoContactDetailsTable.contactId, gfoContactsTable.id))
+    .where(where)
+    .orderBy(desc(gfoContactsTable.createdAt), asc(gfoContactsTable.id));
+}
+
+function formatRecruiterContact(row: Awaited<ReturnType<typeof recruiterContacts>>[number]): RecruiterContactDTO {
+  return {
+    id: row.id,
+    candidateId: row.candidateId,
+    candidateName: row.candidateName,
+    candidateTitle: row.candidateTitle || "No Title",
+    status: row.status === "accepted" || row.status === "rejected" ? row.status : "pending",
+    emailState: row.emailState,
+    contactedAt: row.contactedAt.toISOString(),
+  };
+}
+
+async function getRecruiterOutreachPage(where: SQL | undefined, page: number): Promise<RecruiterOutreachPageDTO> {
+  const counts = db.$with("outreach_counts").as(db.select({
+    total: count().as("total"),
+    accepted: sql`count(*) filter (where ${gfoContactDetailsTable.status} = 'accepted')`.mapWith(Number).as("accepted"),
+    rejected: sql`count(*) filter (where ${gfoContactDetailsTable.status} = 'rejected')`.mapWith(Number).as("rejected"),
+  })
+    .from(gfoContactsTable)
+    .leftJoin(gfoContactDetailsTable, eq(gfoContactDetailsTable.contactId, gfoContactsTable.id))
+    .where(where));
+  const contacts = recruiterContacts(where)
+    .limit(RECRUITER_OUTREACH_PAGE_SIZE)
+    .offset((page - 1) * RECRUITER_OUTREACH_PAGE_SIZE)
+    .as("outreach_page");
+  const rows = await db.with(counts).select().from(counts)
+    .leftJoin(contacts, sql`true`)
+    .orderBy(desc(contacts.outreachCreatedAt), asc(contacts.id));
+  const { total, accepted, rejected } = rows[0].outreach_counts;
+  return {
+    total,
+    counts: { accepted, rejected, pending: total - accepted - rejected },
+    contacts: rows.flatMap((row) => row.outreach_page ? [formatRecruiterContact(row.outreach_page)] : []),
+  };
+}
+
+export async function GET(req: NextRequest) {
   let user;
   try {
     user = await getCurrentUser();
@@ -56,32 +117,20 @@ export async function GET() {
       .select({ id: gfoCandidatesTable.userId })
       .from(gfoCandidatesTable)
       .where(candidateVisibleToOrganisation(viewer.organisationId));
-    const contacts = await db.query.gfoContactsTable.findMany({
-      where: and(
-        eq(gfoContactsTable.recruiterUserId, userId),
-        inArray(gfoContactsTable.candidateUserId, visibleCandidateIds),
-      ),
-      orderBy: [desc(gfoContactsTable.createdAt)],
-      with: {
-        candidate: {
-          columns: { professionalTitle: true },
-          with: { user: { columns: { name: true } } },
-        },
-        details: true,
-      },
-    });
+    const where = and(
+      eq(gfoContactsTable.recruiterUserId, userId),
+      inArray(gfoContactsTable.candidateUserId, visibleCandidateIds),
+    );
+    const pageParam = req.nextUrl.searchParams.get("page");
+    if (pageParam !== null) {
+      const parsed = outreachPage.safeParse(pageParam);
+      if (!parsed.success) {
+        return NextResponse.json({ error: "Invalid outreach page" }, { status: 400, headers: privateHeaders });
+      }
+      return NextResponse.json(await getRecruiterOutreachPage(where, parsed.data), { headers: privateHeaders });
+    }
 
-    const dto = contacts.map((c) => ({
-      id: c.id,
-      candidateId: c.candidateUserId,
-      candidateName: c.candidate.user.name,
-      candidateTitle: c.candidate.professionalTitle || "No Title",
-      status: c.details?.status || "pending",
-      emailState: c.details?.emailState ?? null,
-      contactedAt: c.contactedAt.toISOString(),
-    }));
-
-    return NextResponse.json(dto, { headers: privateHeaders });
+    return NextResponse.json((await recruiterContacts(where)).map(formatRecruiterContact), { headers: privateHeaders });
   }
 
   if (role === "candidate") {

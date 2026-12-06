@@ -1,12 +1,12 @@
 import {
   createContact,
-  getRecruiterContacts as repoGetRecruiterContacts,
+  getRecruiterOutreachPage as repoGetRecruiterOutreachPage,
   getCandidateInvites as repoGetCandidateInvites,
 } from "./contact-repository";
 import type {
   ContactCreateDTO,
   ContactCreateResponse,
-  RecruiterContactDTO,
+  RecruiterOutreachPageDTO,
   CandidateInviteDTO,
   InviteAction,
 } from "./contact-dto";
@@ -17,14 +17,12 @@ export function sendInvite(
   return createContact(dto);
 }
 
-export async function getRecruiterContacts(): Promise<RecruiterContactDTO[]> {
-  const res = await repoGetRecruiterContacts();
+export async function getRecruiterOutreachPage(
+  request: Parameters<typeof repoGetRecruiterOutreachPage>[0],
+): Promise<RecruiterOutreachPageDTO> {
+  const res = await repoGetRecruiterOutreachPage(request);
   if (!res.ok || !res.data) throw new Error("Could not load recruiter outreach");
   return res.data;
-}
-
-export function recruiterContactsCacheKey(userId: string) {
-  return `recruiter-contacts:${userId}`;
 }
 
 export async function getCandidateInvites(signal?: AbortSignal): Promise<CandidateInviteDTO[]> {

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import db from "@/db";
 import {
   gfoCandidatesTable as candidates,
@@ -14,15 +14,31 @@ const openingScope = (viewer: RecruiterViewer, id: string) =>
   and(eq(openings.id, id), eq(openings.organisationId, viewer.organisationId));
 
 export const listOpenings = (viewer: RecruiterViewer) =>
-  db.select({ id: openings.id, title: openings.title, requirements: openings.requirements })
+  db.select({
+    id: openings.id,
+    title: openings.title,
+    requirements: openings.requirements,
+    archivedAt: openings.archivedAt,
+  })
     .from(openings).where(eq(openings.organisationId, viewer.organisationId))
-    .orderBy(desc(openings.createdAt));
+    .orderBy(desc(openings.createdAt), asc(openings.id));
+
+export type Opening = Awaited<ReturnType<typeof listOpenings>>[number];
 
 export async function saveOpening(viewer: RecruiterViewer, fields: OpeningFields, id?: string) {
   const values = id
-    ? await db.update(openings).set(fields).where(openingScope(viewer, id)).returning({ id: openings.id })
+    ? await db.update(openings).set(fields)
+      .where(and(openingScope(viewer, id), isNull(openings.archivedAt))).returning({ id: openings.id })
     : await db.insert(openings).values({ ...fields, organisationId: viewer.organisationId }).returning({ id: openings.id });
   return values[0];
+}
+
+export async function setOpeningArchived(viewer: RecruiterViewer, id: string, archived: boolean) {
+  const [opening] = await db.update(openings)
+    .set({ archivedAt: archived ? sql`coalesce(${openings.archivedAt}, now())` : null })
+    .where(openingScope(viewer, id))
+    .returning({ id: openings.id, archivedAt: openings.archivedAt });
+  return opening;
 }
 
 export async function getOpeningShortlist(viewer: RecruiterViewer, id: string) {
@@ -41,11 +57,11 @@ export async function getOpeningShortlist(viewer: RecruiterViewer, id: string) {
       .innerJoin(candidates, eq(candidates.userId, shortlist.candidateId))
       .innerJoin(users, eq(users.id, candidates.userId))
       .where(and(openingScope(viewer, id), candidateVisibleToOrganisation(viewer.organisationId)))
-      .orderBy(desc(shortlist.updatedAt)),
+      .orderBy(desc(shortlist.updatedAt), asc(shortlist.candidateId)),
     db.select({ id: recruiters.userId, name: users.name })
       .from(recruiters).innerJoin(users, eq(users.id, recruiters.userId))
       .where(and(eq(recruiters.organisationId, viewer.organisationId), eq(users.role, "recruiter")))
-      .orderBy(users.name),
+      .orderBy(users.name, recruiters.userId),
   ]);
   const availableAssignees = new Set(teammates.map(({ id }) => id));
   return {
@@ -59,9 +75,10 @@ export async function getOpeningShortlist(viewer: RecruiterViewer, id: string) {
 
 export function updateOpeningShortlist(viewer: RecruiterViewer, id: string, input: ShortlistAction) {
   return db.transaction(async (tx) => {
-    const [opening] = await tx.select({ id: openings.id }).from(openings)
+    const [opening] = await tx.select({ archivedAt: openings.archivedAt }).from(openings)
       .where(openingScope(viewer, id)).for("share");
     if (!opening) return "unavailable";
+    if (opening.archivedAt) return "archived";
 
     const entry = and(eq(shortlist.openingId, id), eq(shortlist.candidateId, input.candidateId));
     if (input.action === "remove") {

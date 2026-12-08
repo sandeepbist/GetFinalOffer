@@ -135,6 +135,7 @@ export const gfoJobOpeningsTable = pgTable("gfo_job_openings", {
     .references(() => gfoPartnerOrganisationsTable.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   requirements: text("requirements").default("").notNull(),
+  archivedAt: timestamp("archived_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [index("gfo_job_openings_org_idx").on(table.organisationId, table.createdAt)]);
 

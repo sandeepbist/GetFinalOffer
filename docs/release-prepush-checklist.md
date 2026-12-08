@@ -79,6 +79,8 @@ pnpm graph:warmup
 ```bash
 pnpm db:migrate
 ```
+- [ ] Apply the opening archive migration before deploying the web app. Openings
+      created before the migration remain active.
 
 ## 5) Feature-Flag Safety
 

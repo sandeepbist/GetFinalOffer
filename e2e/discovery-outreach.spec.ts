@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, RECRUITER_CREDENTIALS } from "./fixtures";
 
-test("clears the opening draft after creation and shows existing shortlist membership", async ({ recruiterPage: page, playwright, baseURL }) => {
+test("filters, archives, and reopens a shortlist without losing its candidates", async ({ recruiterPage: page, playwright, baseURL }) => {
   const candidate = await playwright.request.newContext({ baseURL });
   try {
     const signup = await candidate.post("/api/auth/sign-up/email", {
@@ -23,6 +23,46 @@ test("clears the opening draft after creation and shows existing shortlist membe
     await page.getByRole("button", { name: "Add Shortlist Fixture to this shortlist" }).click();
     await expect(page.getByText("Shortlist Fixture is already on this shortlist.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add Shortlist Fixture to this shortlist" })).toHaveCount(0);
+
+    await page.getByRole("combobox", { name: "Status for Shortlist Fixture" }).selectOption("interviewing");
+    await page.getByRole("combobox", { name: "Assignee for Shortlist Fixture" }).selectOption({ label: "E2E Recruiter" });
+    await page.getByRole("button", { name: "Save assignment" }).click();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const candidateRow = page.getByText("Shortlist Fixture", { exact: true });
+    await page.getByRole("searchbox", { name: "Search shortlist" }).fill("engineer");
+    await page.getByRole("combobox", { name: "Stage", exact: true }).selectOption("interviewing");
+    const assigneeFilter = page.getByRole("combobox", { name: "Assignee", exact: true });
+    await assigneeFilter.selectOption("mine");
+    await expect(candidateRow).toBeVisible();
+    await assigneeFilter.selectOption("unassigned");
+    await expect(page.getByText("No candidates match your filters.")).toBeVisible();
+    await expect(candidateRow).toHaveCount(0);
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(candidateRow).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+
+    const opening = new URL(page.url()).searchParams.get("opening");
+    const openingPath = "/api/recruiter/openings/" + opening;
+    const archive = { action: "set-archived", archived: true };
+    const archiveResponse = page.waitForResponse((response) =>
+      response.url().endsWith(openingPath) && response.request().method() === "PATCH");
+    await page.getByRole("button", { name: "Archive opening" }).click();
+    expect((await archiveResponse).ok()).toBeTruthy();
+    await expect(page.getByRole("button", { name: "Reopen opening" })).toBeVisible();
+    await expect(candidateRow).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove Shortlist Fixture" })).toHaveCount(0);
+    const repeated = await page.request.patch(openingPath, { data: archive });
+    await expect(repeated).toBeOK();
+    const { data: savedOpening } = await repeated.json();
+    expect(savedOpening.archivedAt).toEqual(expect.any(String));
+    const blocked = await page.request.patch(openingPath, { data: { action: "remove", candidateId } });
+    expect(blocked.status()).toBe(409);
+
+    await page.getByRole("button", { name: "Reopen opening" }).click();
+    await expect(page.getByRole("button", { name: "Archive opening" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove Shortlist Fixture" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Status for Shortlist Fixture" })).toHaveValue("interviewing");
   } finally {
     await candidate.dispose();
   }

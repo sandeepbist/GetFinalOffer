@@ -1,0 +1,1 @@
+ALTER TABLE "gfo_job_openings" ADD COLUMN "archived_at" timestamp;

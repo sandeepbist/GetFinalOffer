@@ -17,16 +17,24 @@ export default async function RecruiterOpeningsPage({ searchParams }: {
   if (!viewer) notFound();
 
   const query = await searchParams;
-  const openings = await listOpenings(viewer);
-  const selected = openings.find(({ id }) => id === query.opening) ?? openings[0];
   const candidateId = openingId.safeParse(query.candidate);
-  const [shortlist, matchingCandidates] = await Promise.all([
-    selected ? getOpeningShortlist(viewer, selected.id) : null,
+  const [openings, matchingCandidates] = await Promise.all([
+    listOpenings(viewer),
     candidateId.success ? db.select({ id: candidates.userId, name: users.name }).from(candidates)
       .innerJoin(users, eq(users.id, candidates.userId)).where(and(
         eq(candidates.userId, candidateId.data), candidateVisibleToOrganisation(viewer.organisationId),
       )) : [],
   ]);
+  const selected = openings.find(({ id }) => id === query.opening) ?? openings.find(({ archivedAt }) => !archivedAt);
+  const shortlist = selected ? await getOpeningShortlist(viewer, selected.id) : null;
 
-  return <OpeningsDashboard openings={openings} selected={selected} shortlist={shortlist} candidate={matchingCandidates[0]} />;
+  return (
+    <OpeningsDashboard
+      openings={openings}
+      selected={selected}
+      shortlist={shortlist}
+      candidate={matchingCandidates[0]}
+      viewerId={viewer.userId}
+    />
+  );
 }
